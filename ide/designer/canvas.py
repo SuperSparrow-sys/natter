@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
 )
 
 from ide import dateistand
-from ide.atomar import atomar_schreiben
+from ide.atomar import atomar_schreiben, schreibfehler_grund
 from ide.codegen.design import (
     PfmBeschaedigt,
     design_datei_erzeugen,
@@ -170,6 +170,12 @@ RASTER_WEITEN = (4, 8, 16)
 #: Zeit schiebt den Zeitpunkt hinaus; wer eine Pfeiltaste gedrückt
 #: hält, löst am Ende einen einzigen Schreibvorgang aus (Punkt 312).
 SCHREIB_VERZOEGERUNG_MS = 400
+
+
+def _schreibfehler_text(fehler: OSError, pfad: Path) -> str:
+    """Der deutsche Satz aus `schreibfehler_grund`, sonst der Text des
+    Systems ohne Fehlernummer und Zwischendatei (Punkte 675, 706)."""
+    return schreibfehler_grund(fehler, pfad) or f"\n{fehler.strerror or fehler}"
 
 
 def _am_raster(wert: int, raster: int = RASTER) -> int:
@@ -1822,7 +1828,9 @@ class DesignerCanvas(QObject):
         Unit inzwischen schreibgeschützt ist (Punkt 255). Das Kommando
         hat nichts geändert und bleibt auf seinem Stapel."""
         self._meldung_zeigen(
-            f"Eine Datei konnte nicht gespeichert werden:\n{fehler}\n\n"
+            "Eine Datei konnte nicht gespeichert werden: "
+            + _schreibfehler_text(fehler, self.unit_pfad)
+            + "\n\n"
             "Der Schritt ist deshalb nicht ausgeführt. Er lässt sich "
             "wiederholen, sobald die Datei beschreibbar ist."
         )
@@ -2813,8 +2821,9 @@ class DesignerCanvas(QObject):
             # Das Kommando hat sich selbst zurückgesetzt und steht
             # nicht auf dem Stapel.
             raise ValueError(
-                f"„{self.unit_pfad.name}“ konnte nicht gespeichert "
-                f"werden: {fehler}. Die Komponente behält ihren Namen."
+                f"„{self.unit_pfad.name}“ konnte nicht gespeichert werden: "
+                + _schreibfehler_text(fehler, self.unit_pfad)
+                + "\n\nDie Komponente behält ihren Namen."
             ) from fehler
         self._nach_aenderung(komponente, sofort=True)
 
@@ -3071,8 +3080,9 @@ class DesignerCanvas(QObject):
             atomar_schreiben(self.unit_pfad, quelltext, encoding="utf-8")
         except OSError as fehler:
             self._meldung_zeigen(
-                f"„{self.unit_pfad.name}“ konnte nicht gespeichert "
-                f"werden:\n{fehler}\n\n{folge}"
+                f"„{self.unit_pfad.name}“ konnte nicht gespeichert werden: "
+                + _schreibfehler_text(fehler, self.unit_pfad)
+                + f"\n\n{folge}"
             )
             return False
         # Die neue Methode kommt nur in die Editoren dieses Fensters
@@ -3267,8 +3277,6 @@ class DesignerCanvas(QObject):
             # geänderte Komponenten nie.
             design_datei_erzeugen(self.pfm_pfad, self._design_pfad())
         except OSError as fehler:
-            from ide.atomar import schreibfehler_grund
-
             self.ungespeichert = True
             if not self._schreibfehler_gemeldet:
                 self._schreibfehler_gemeldet = True

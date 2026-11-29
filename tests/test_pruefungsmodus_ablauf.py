@@ -395,6 +395,38 @@ def test_ein_offenes_beispiel_geht_beim_einschalten_zu(
     assert getattr(fenster, "letzter_dateisuche_dialog", None) is None
 
 
+def _klausur_aus_beispiel(tmp_path: Path) -> Path:
+    """Eine Klausur aus 06_Kontoverwaltung, nur `u_main.py` geändert."""
+    import shutil
+
+    from ide.shell.startbild import beispielprojekte
+
+    original = next(
+        p for p in beispielprojekte()
+        if p.parent.name == "06_Kontoverwaltung"
+    )
+    klausur = tmp_path / "Klausur"
+    shutil.copytree(
+        original.parent, klausur, ignore=shutil.ignore_patterns("__pycache__")
+    )
+    projektdatei = klausur / "Klausur.natter"
+    (klausur / original.name).rename(projektdatei)
+    u_main = klausur / "u_main.py"
+    u_main.write_text(
+        "# Klausur\n" + u_main.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    return projektdatei
+
+
+def _meldungen_sammeln(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    meldungen: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "information",
+        staticmethod(lambda _eltern, _titel, text: meldungen.append(text)),
+    )
+    return meldungen
+
+
 def test_klausur_aus_einem_beispiel_nennt_die_ausloesende_datei(
     pruefung: QSettings, hauptfenster, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -402,29 +434,14 @@ def test_klausur_aus_einem_beispiel_nennt_die_ausloesende_datei(
     # Punkt 668: eine Klausur, die `u_konto.py` aus 06_Kontoverwaltung
     # unverändert übernimmt, ging im Modus wortlos als Beispiel zu.
     # Außerhalb des Modus erfährt die Lehrkraft es jetzt beim Öffnen,
-    # einmal je Ordner, und beide Meldungen nennen die Datei.
-    import shutil
-
-    from ide.shell.startbild import beispielprojekte
+    # und beide Meldungen nennen alle übernommenen Dateien (Punkt 702).
     from pcl.pruefungsmodus import GESPERRT_HINWEIS
 
-    original = next(
-        p for p in beispielprojekte()
-        if p.parent.name == "06_Kontoverwaltung"
-    )
-    klausur = tmp_path / "Klausur"
-    shutil.copytree(original.parent, klausur)
-    projektdatei = klausur / "Klausur.natter"
-    (klausur / original.name).rename(projektdatei)
-    u_main = klausur / "u_main.py"
-    u_main.write_text(
-        "# Klausur\n" + u_main.read_text(encoding="utf-8"), encoding="utf-8"
-    )
-    meldungen: list[str] = []
-    monkeypatch.setattr(
-        QMessageBox, "information",
-        staticmethod(lambda _eltern, _titel, text: meldungen.append(text)),
-    )
+    projektdatei = _klausur_aus_beispiel(tmp_path)
+    klausur = projektdatei.parent
+    meldungen = _meldungen_sammeln(monkeypatch)
+    uebernommen = ["u_konto.py"] + sorted(p.name for p in klausur.glob("diagramme/*.pdiag"))
+    assert len(uebernommen) > 1
 
     fenster = hauptfenster
     assert fenster.projekt_oeffnen_gemeldet(projektdatei) is not None
@@ -432,13 +449,57 @@ def test_klausur_aus_einem_beispiel_nennt_die_ausloesende_datei(
     assert len(meldungen) == 1
     assert "u_main.py" not in meldungen[0]
     assert "06_Kontoverwaltung" in meldungen[0]
-    datei = meldungen[0].split("„")[1].split("“")[0]
-    assert (klausur / datei).exists()
+    assert all(f"„{name}“" in meldungen[0] for name in uebernommen)
+    assert "jeder dieser Dateien" in meldungen[0]
 
     fenster.projekt_schliessen()
     starten(pruefung, dauer=timedelta(hours=2))
     fenster._pruefungsmodus_nachfuehren()
     assert fenster.projekt_oeffnen_gemeldet(projektdatei) is None
-    assert f"„{datei}“" in meldungen[-1]
+    assert all(f"„{name}“" in meldungen[-1] for name in uebernommen)
     assert GESPERRT_HINWEIS in meldungen[-1]
+
+
+def test_hinweis_kommt_wieder_solange_eine_datei_uebrig_ist(
+    hauptfenster_bauen, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Punkt 702: nach Änderung der genannten Datei blieb der Hinweis aus,
+    # die Diagramme sperrten die Klausur im Modus weiter. Punkt 703: der
+    # Hinweis kam nach jedem Neustart wieder.
+    projektdatei = _klausur_aus_beispiel(tmp_path)
+    klausur = projektdatei.parent
+    meldungen = _meldungen_sammeln(monkeypatch)
+
+    erstes = hauptfenster_bauen()
+    assert erstes.projekt_oeffnen_gemeldet(projektdatei) is not None
+    assert len(meldungen) == 1
+    erstes.projekt_schliessen()
+
+    # Neues Fenster wie nach einem Neustart: nichts Neues, kein Hinweis.
+    zweites = hauptfenster_bauen()
+    assert zweites.projekt_oeffnen_gemeldet(projektdatei) is not None
+    assert len(meldungen) == 1
+    zweites.projekt_schliessen()
+
+    konto = klausur / "u_konto.py"
+    konto.write_text("# Klausur\n" + konto.read_text(encoding="utf-8"), encoding="utf-8")
+    assert zweites.projekt_oeffnen_gemeldet(projektdatei) is not None
+    assert len(meldungen) == 2
+    assert "u_konto.py" not in meldungen[1]
+    assert all(f"„{p.name}“" in meldungen[1] for p in klausur.glob("diagramme/*.pdiag"))
+
+
+def test_kopie_einer_aufgabe_bekommt_keinen_beispielhinweis(
+    hauptfenster, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Punkt 703: der Hinweis richtet sich an die Lehrkraft, nicht an die
+    # Klasse, die eine Kopie der Aufgabe öffnet.
+    from ide.shell.startbild import aufgabe_kopieren
+
+    aufgabe = _klausur_aus_beispiel(tmp_path / "freigabe")
+    kopie = aufgabe_kopieren(aufgabe, tmp_path / "schueler")
+    meldungen = _meldungen_sammeln(monkeypatch)
+
+    assert hauptfenster.projekt_oeffnen_gemeldet(kopie) is not None
+    assert meldungen == []
 

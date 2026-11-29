@@ -192,6 +192,11 @@ _NICHT_MITKOPIEREN = shutil.ignore_patterns(
     "__pycache__", "*.pyc", SPERRDATEI, QUELLDATEI,
     f"*{SICHERUNG_ENDUNG}", ".*", "build", "dist",
 )
+#: Die Liste vor Punkt 690. Kopien von damals tragen einen Fingerabdruck
+#: mit versteckten Einträgen, `build` und `dist` (Punkt 704).
+_NICHT_MITKOPIEREN_BIS_690 = shutil.ignore_patterns(
+    "__pycache__", "*.pyc", SPERRDATEI, QUELLDATEI, f"*{SICHERUNG_ENDUNG}",
+)
 
 
 def _beschreibbar_kopieren(quelle: str, ziel: str) -> str:
@@ -447,20 +452,21 @@ def beispiel_nach_inhalt(pfad: Path) -> Path | None:
     Zeichen verändert, fällt allerdings auch hier heraus; die Grenze
     steht im Handbuch, Abschnitt 4.
     """
-    treffer = beispiel_datei_nach_inhalt(pfad)
-    return None if treffer is None else treffer[0]
+    treffer = beispiel_dateien_nach_inhalt(pfad)
+    return treffer[0][0] if treffer else None
 
 
-def beispiel_datei_nach_inhalt(pfad: Path) -> tuple[Path, Path] | None:
-    """Wie `beispiel_nach_inhalt`, dazu die Datei, die den Treffer
-    auslöst: `(Beispielordner, Datei)` oder `None`.
+def beispiel_dateien_nach_inhalt(pfad: Path) -> list[tuple[Path, Path]]:
+    """Wie `beispiel_nach_inhalt`, aber jede Datei, die einen Treffer
+    auslöst, als `(Beispielordner, Datei)`; leer, wenn keine.
 
-    Die Datei braucht die Meldung im Prüfungsmodus und der Hinweis an
-    die Lehrkraft, deren Aufgabe eine unveränderte Unit aus einem
-    Beispiel enthält (Punkt 668)."""
+    Die Dateien braucht die Meldung im Prüfungsmodus und der Hinweis
+    an die Lehrkraft, deren Aufgabe eine unveränderte Unit aus einem
+    Beispiel enthält (Punkt 668). Genannt werden alle, sonst bleibt
+    nach der Änderung der genannten die nächste übrig (Punkt 702)."""
     inhalte = _beispiel_inhalte(daten_ordner("beispielprojekte").resolve())
     if not inhalte:
-        return None
+        return []
     pfad = Path(pfad)
     if pfad.is_file():
         dateien = [pfad]
@@ -472,12 +478,13 @@ def beispiel_datei_nach_inhalt(pfad: Path) -> tuple[Path, Path] | None:
             if "__pycache__" not in datei.parts
         ]
     else:
-        return None
+        return []
+    treffer = []
     for datei in dateien:
         schluessel = _inhalt_schluessel(datei)
         if schluessel is not None and schluessel in inhalte:
-            return inhalte[schluessel], datei
-    return None
+            treffer.append((inhalte[schluessel], datei))
+    return treffer
 
 
 def beispiel_kopieren(projektdatei: Path, ziel_wurzel: Path | None = None) -> Path:
@@ -599,7 +606,7 @@ def _projekt_dateien(quelle: Path) -> list[Path]:
     return dateien
 
 
-def _fingerabdruck(quelle: Path) -> str:
+def _fingerabdruck(quelle: Path, weglassen=_NICHT_MITKOPIEREN) -> str:
     """Prüfsumme über Namen, Größe und Änderungszeit der Dateien einer
     Aufgabe (Punkt 346). Gelesen wird keine Datei, nur ihre Angaben im
     Verzeichnis; eine Aufgabe auf einer langsamen Freigabe hält das
@@ -614,7 +621,10 @@ def _fingerabdruck(quelle: Path) -> str:
     statt rund 20 ms. Verknüpfungen auf Ordner werden wie bei
     `os.walk` nicht betreten. Ist `quelle` selbst nicht lesbar, folgt
     `OSError`; ein nicht lesbarer Unterordner fehlt wie bei
-    `os.walk` einfach."""
+    `os.walk` einfach.
+
+    `weglassen` ist die Ausschlussliste; nur der Vergleich mit alten
+    Kopien braucht eine andere (Punkt 704)."""
     quelle = Path(quelle)
     wurzel = _ist_wurzel(quelle)
     zeilen = []
@@ -628,7 +638,7 @@ def _fingerabdruck(quelle: Path) -> str:
             if not vorne:
                 raise
             continue
-        weg = _NICHT_MITKOPIEREN(ordner, [e.name for e in eintraege])
+        weg = weglassen(ordner, [e.name for e in eintraege])
         for eintrag in eintraege:
             if eintrag.name in weg:
                 continue
@@ -662,6 +672,11 @@ def _quellangaben(projekt_ordner: Path) -> list[str]:
     return [zeile.strip() for zeile in text.splitlines() if zeile.strip()]
 
 
+#: Dritte Zeile der `QUELLDATEI`: der Fingerabdruck folgt schon der
+#: Ausschlussliste seit Punkt 690 (Punkt 704).
+_LISTE_SEIT_690 = "liste-690"
+
+
 def _quelle_eintragen(
     ziel: Path, herkunft: str, quelle: Path, stand: str | None = None
 ) -> None:
@@ -671,7 +686,7 @@ def _quelle_eintragen(
     if stand is None:
         stand = _fingerabdruck(quelle)
     (ziel / QUELLDATEI).write_text(
-        f"{herkunft}\n{stand}\n", encoding="utf-8"
+        f"{herkunft}\n{stand}\n{_LISTE_SEIT_690}\n", encoding="utf-8"
     )
 
 
@@ -701,15 +716,32 @@ def neuer_aufgabenstand(projekt_ordner: Path) -> str | None:
     Den Wert nimmt `aufgabe_stand_merken` entgegen. Bis Punkt 387
     bildete Natter den Fingerabdruck beim Öffnen einer geänderten
     Aufgabe dreimal hintereinander, obwohl sich die Aufgabe dazwischen
-    nicht geändert hatte."""
+    nicht geändert hatte.
+
+    Eine Kopie von vor Punkt 690 trägt einen Fingerabdruck, der
+    versteckte Einträge, `build` und `dist` mitzählt, und keine dritte
+    Zeile `_LISTE_SEIT_690`. Gleicht er dem nach der alten Liste, ist
+    die Aufgabe unverändert; die Kopie bekommt dann den Fingerabdruck
+    nach der neuen Liste (Punkt 704)."""
     zeilen = _quellangaben(projekt_ordner)
     if len(zeilen) < 2:
         return None
+    aufgabe = Path(zeilen[0])
     try:
-        stand = _fingerabdruck(Path(zeilen[0]))
+        stand = _fingerabdruck(aufgabe)
+        if stand == zeilen[1]:
+            return None
+        if _LISTE_SEIT_690 in zeilen[2:] or _fingerabdruck(
+            aufgabe, _NICHT_MITKOPIEREN_BIS_690
+        ) != zeilen[1]:
+            return stand
     except OSError:
         return None
-    return stand if stand != zeilen[1] else None
+    try:
+        _quelle_eintragen(Path(projekt_ordner), zeilen[0], aufgabe, stand)
+    except OSError:
+        pass  # Ohne Schreibrecht wird beim nächsten Öffnen wieder verglichen.
+    return None
 
 
 def aufgabe_stand_merken(

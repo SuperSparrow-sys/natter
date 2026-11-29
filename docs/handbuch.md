@@ -1047,8 +1047,9 @@ der Klausur verändert werden. Schon ein abweichendes Zeichen hebt die
 Erkennung auf: in einer Unit genügt ein zusätzlicher Kommentar, in
 einem Diagramm eine verschobene Form. Natter weist darauf hin, sobald
 eine solche Aufgabe außerhalb des Prüfungsmodus geöffnet wird, und
-nennt die betroffene Datei; die Meldung im Prüfungsmodus nennt sie
-ebenfalls.
+nennt alle betroffenen Dateien; die Meldung im Prüfungsmodus nennt sie
+ebenfalls. Der Hinweis kommt wieder, solange noch eine Datei übrig
+ist. Beim Öffnen einer Schülerkopie der Aufgabe erscheint er nicht.
 
 ---
 

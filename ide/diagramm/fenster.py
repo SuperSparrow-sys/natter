@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
 
 from ide import dateistand
 from ide.assets import symbol
+from ide.atomar import schreibfehler_grund
 from ide.deutsch import mehrzahl
 from ide.diagramm import fenstergroesse
 from ide.diagramm.bloecke import alle_bloecke
@@ -285,6 +286,18 @@ def _ansicht_einstellungen() -> QSettings:
     """
     return QSettings(
         QSettings.Format.IniFormat, QSettings.Scope.UserScope, "Natter", "Natter-IDE"
+    )
+
+
+def speicherfehler_text(pfad: Path, fehler: OSError) -> str:
+    """Der Text der Meldung, wenn sich ein Diagramm nicht speichern
+    lässt: deutsch statt „No such file or directory“ (Punkt 706)."""
+    grund = schreibfehler_grund(fehler, pfad) or f"{fehler.strerror or fehler}."
+    return (
+        f"{pfad.name} lässt sich nicht speichern: {grund}\n\n"
+        "Die Änderungen stehen weiter im Fenster. Mit „Speichern "
+        "unter …“ kommen sie in eine eigene Datei, etwa in den Ordner "
+        "des eigenen Projekts."
     )
 
 
@@ -1409,14 +1422,10 @@ class DiagrammFenster(QMainWindow):
         standen. Wer ein Diagramm aus einem schreibgeschützten
         Austauschordner der Lehrkraft geändert hatte, erfuhr nicht, wie
         es weitergeht (Punkt 505)."""
-        grund = fehler.strerror or str(fehler)
         frage = QMessageBox(
             QMessageBox.Icon.Warning,
             "Speichern nicht möglich",
-            f"{pfad.name} lässt sich nicht speichern: {grund}.\n\n"
-            "Die Änderungen stehen weiter im Fenster. Mit „Speichern "
-            "unter …“ kommen sie in eine eigene Datei, etwa in den Ordner "
-            "des eigenen Projekts.",
+            speicherfehler_text(pfad, fehler),
             parent=self,
         )
         unter = frage.addButton(

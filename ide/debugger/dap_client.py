@@ -50,7 +50,7 @@ from ide.prozess import (
     ohne_konsole,
     prozessbaum_beenden,
 )
-from ide.run.interpreter import python_befehl
+from ide.run.interpreter import python_befehl, umgebung_mit_utf8
 from ide.run.ladeanzeige import (
     ENDMARKE_SETZEN,
     LADEMARKE_HUELLE,
@@ -289,9 +289,27 @@ def debugpy_aufruf(
         "--wait-for-client",
     ]
     if konsole_titel is None:
+        # Die Ausgabe kommt über ein Rohr wie bei Strg+F5. Über debugpy
+        # (`redirectOutput`) fehlte bei vielen Zeilen von `print()` der
+        # Rest, sobald das Programm endete (Punkt 707). Ungepuffert,
+        # damit sie auch an einem Haltepunkt schon dasteht. Die englische
+        # Warnung von debugpy zu „frozen modules“ stünde sonst im Panel.
         return (
             [*kopf, "-c", _DEBUG_HUELLE, str(skriptpfad)],
-            ohne_konsole(cwd=arbeitsordner),
+            ohne_konsole(
+                cwd=arbeitsordner,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env={
+                    **umgebung_mit_utf8(),
+                    "PYTHONUNBUFFERED": "1",
+                    "PYDEVD_DISABLE_FILE_VALIDATION": "1",
+                },
+            ),
         )
     optionen: dict = {
         "cwd": arbeitsordner,
@@ -411,7 +429,6 @@ class DapClient:
             try:
                 self._handshake(
                     anfangs_breakpoints or {}, programm_starten, zeitlimit,
-                    ausgabe_umleiten=konsole_titel is None,
                 )
             except (DapFehler, OSError) as fehler:
                 letzter_fehler = fehler
@@ -496,21 +513,16 @@ class DapClient:
         anfangs_breakpoints: dict[Path, list[int]],
         programm_starten: Any = None,
         zeitlimit: float = _STANDARD_ZEITLIMIT,
-        *,
-        ausgabe_umleiten: bool = False,
     ) -> None:
-        """`ausgabe_umleiten` gilt für ein Programm mit Fenster: es hat
-        keine Konsole, und was es mit `print()` schreibt, kam unter dem
-        Debugger nirgends an (Punkt 686). debugpy schickt es dann als
-        Ereignis `output`, das `DebugSitzung` ins Panel „Ausgabe“
-        bringt. Ein Konsolenprogramm schreibt in sein eigenes Fenster;
-        umgeleitet stünde alles doppelt da."""
+        """Ohne `redirectOutput`: ein Programm mit Fenster schreibt in
+        ein Rohr, das `DebugSitzung` liest (Punkte 686, 707), ein
+        Konsolenprogramm in sein eigenes Fenster."""
         self.anfrage(
             "initialize",
             {"adapterID": "natter", "linesStartAt1": True, "columnsStartAt1": True},
         )
         attach_seq = self._senden(
-            "attach", {"justMyCode": False, "redirectOutput": ausgabe_umleiten}
+            "attach", {"justMyCode": False, "redirectOutput": False}
         )
         if programm_starten is not None:
             # Der Adapter lauscht jetzt auf das Programm und nennt den

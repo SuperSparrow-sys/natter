@@ -286,3 +286,36 @@ def test_speichern_unter_ausserhalb_des_projekts_fragt_und_beschriftet(
     namen = [tabs.tabText(i) for i in range(tabs.count())]
     assert len(namen) == 2 and len(set(namen)) == 2, namen
     assert "u_main.py (Desktop)" in namen
+
+
+def test_vorher_geoeffnete_fremde_datei_bekommt_den_ordner_dazu(
+    hauptfenster, tmp_path: Path
+) -> None:
+    """Punkt 705: `u_main.py` vom Desktop, ohne Projekt geöffnet, hieß
+    nach dem Öffnen eines Projekts weiter wie dessen Unit."""
+    import json
+
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    (desktop / "u_main.py").write_text("x = 1\n", encoding="utf-8")
+    projekt = tmp_path / "Projekt"
+    projekt.mkdir()
+    (projekt / "u_main.py").write_text("y = 2\n", encoding="utf-8")
+    (projekt / "P.natter").write_text(json.dumps({
+        "format": "natter-project/1", "name": "P", "type": "console", "main": "u_main.py",
+    }), encoding="utf-8")
+
+    hauptfenster.datei_oeffnen(desktop / "u_main.py")
+    hauptfenster.projekt_oeffnen(projekt / "P.natter")
+    hauptfenster.datei_oeffnen(projekt / "u_main.py")
+
+    titel = [
+        hauptfenster.editor_tabs.tabText(i) for i in range(hauptfenster.editor_tabs.count())
+    ]
+    assert sorted(titel) == ["u_main.py", "u_main.py (Desktop)"]
+
+    hauptfenster.projekt_schliessen()
+    titel = [
+        hauptfenster.editor_tabs.tabText(i) for i in range(hauptfenster.editor_tabs.count())
+    ]
+    assert titel == ["u_main.py"]

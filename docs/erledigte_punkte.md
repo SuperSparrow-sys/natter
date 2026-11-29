@@ -16232,3 +16232,205 @@ findet oder das Handbuch den Satz enthält.
 
 **Behoben (24. November 2026, nach 0.4.4).** Ohne neuen Code, wie entschieden. Handbuch 3.6 verlangt für jede Aufgabe einen Ordnernamen, den es für die Klasse nur einmal gibt, und erklärt, dass Kopie und Abgabe-ZIP wie dieser Ordner heißen und eine zweite gleichnamige Aufgabe je nach Reihenfolge eine Nummer bekommt. Test: keiner, nur Text; `tests/test_textstil.py` bleibt grün.
 
+---
+
+## 702. Klausur aus einem Beispiel: der Hinweis nennt nur eine von mehreren übernommenen Dateien, nach ihrer Änderung bleibt die Klausur im Prüfungsmodus gesperrt (hoch) ~~(erledigt)~~
+
+**Gemeldet:** 24. November 2026, Nachprüfung 668-701, Stand `a8fe954`.
+Wiederkehr von Punkt 668.
+
+**Beobachtet:** Klausur aus `06_Kontoverwaltung` wie in Punkt 668:
+`u_main.py` geändert, `u_konto.py` und die drei Diagramme unverändert.
+Beim Öffnen außerhalb des Modus kommt der neue Hinweis „„u_konto.py“ in
+„Klausur“ gleicht einer Datei aus dem Beispiel „06_Kontoverwaltung“. …
+Gilt es als Aufgabe für eine Prüfung, genügt eine kleine Änderung an
+der Datei, etwa ein Kommentar.“ Die Lehrkraft ergänzt in `u_konto.py`
+einen Kommentar und öffnet das Projekt im selben Natter-Fenster erneut:
+kein weiterer Hinweis. Im Prüfungsmodus ist die Klausur trotzdem
+gesperrt, jetzt mit „„Klausur“ enthält „konto_abheben.pdiag“
+unverändert aus dem Beispiel …“. Der Modus läuft dann vier Stunden,
+die Klausur lässt sich an diesem Tag nicht in Natter schreiben, wie in
+Punkt 668. Handbuch 4 verlangt zwar, jede übernommene Datei zu ändern;
+der Hinweis in Natter spricht aber von „der Datei“ und nennt nur eine.
+
+**Ursache:** nachgewiesen. `beispiel_datei_nach_inhalt`
+(`ide/shell/startbild.py:454`, Rückgabe in Zeile 479) liefert nur den
+ersten Treffer; `_beispiel_inhalt_nennen`
+(`ide/shell/hauptfenster.py:4939`) merkt sich in `_beispiel_hinweise`
+(Zeile 4945) den Ordner, nicht die Datei, und zeigt nach der Änderung
+nichts mehr. Nachweis:
+`build\auswertung\nachpruefung_a8fe954\n9_klausur_zweite_datei.py`.
+
+**Zu tun:** Der Hinweis nennt alle Dateien, die ein Beispiel unverändert
+enthalten, und kommt wieder, solange noch eine übrig ist. Erledigt, wenn
+der Nachweis im Hinweis `u_konto.py` und die drei Diagramme findet und
+nach Änderung nur von `u_konto.py` beim nächsten Öffnen erneut einen
+Hinweis mit den Diagrammen bekommt.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. `beispiel_datei_nach_inhalt` heißt jetzt `beispiel_dateien_nach_inhalt` (`ide/shell/startbild.py`) und liefert jede Datei, die einer Datei aus einem Beispiel gleicht, nicht nur die erste. `_beispiel_nur_nach_inhalt` (`ide/shell/hauptfenster.py`) gibt die Liste weiter, und `_beispiel_treffer_text` setzt sie in beide Meldungen ein, den Hinweis außerhalb des Modus und die Sperre im Modus („„Klausur“ enthält „u_konto.py“, „konto_abheben.pdiag“, … unverändert aus dem Beispiel …“); bei mehreren Dateien heißt es „eine kleine Änderung an jeder dieser Dateien“. Gemerkt wird der Hinweis unter dem Ordner zusammen mit den genannten Dateien: bleibt nach einer Änderung eine übrig, ist das ein anderer Schlüssel, und der Hinweis kommt mit den übrigen wieder. Handbuch 4 ergänzt. Test: `test_klausur_aus_einem_beispiel_nennt_die_ausloesende_datei` (alle vier übernommenen Dateien in beiden Meldungen) und `test_hinweis_kommt_wieder_solange_eine_datei_uebrig_ist` in `tests/test_pruefungsmodus_ablauf.py`. Gegenprobe: mit dem alten Stand von `ide/` scheitern beide Tests, der Hinweis nennt nur `u_konto.py` und bleibt nach dessen Änderung aus.
+
+
+---
+
+## 703. Der Hinweis „Im Prüfungsmodus gesperrt“ erscheint auch Schülerinnen und Schülern, bei jedem Start von Natter wieder (gering) ~~(erledigt)~~
+
+**Gemeldet:** 24. November 2026, Nachprüfung 668-701, Stand `a8fe954`.
+Nebenwirkung der Behebung von Punkt 668.
+
+**Beobachtet:** Eine Lehrkraft verteilt im normalen Unterricht eine
+Aufgabe auf Grundlage von `06_Kontoverwaltung` mit unveränderter
+`u_konto.py`. Jede Schülerin, die ihre Kopie öffnet, bekommt außerhalb
+des Prüfungsmodus die Meldung „Im Prüfungsmodus gesperrt“ mit dem Rat,
+die Datei zu ändern, wenn das Projekt „als Aufgabe für eine Prüfung“
+gilt. Die Meldung richtet sich an die Lehrkraft, mit der Arbeit der
+Klasse hat sie nichts zu tun. Gemerkt wird sie nur im offenen Fenster:
+nach jedem Neustart von Natter kommt sie beim ersten Öffnen wieder, in
+der Probe dreimal in drei Sitzungen.
+
+**Ursache:** nachgewiesen. `projekt_oeffnen_gemeldet`
+(`ide/shell/hauptfenster.py:4912`) ruft `_beispiel_inhalt_nennen` für
+jedes Projekt außerhalb des Modus, gleich wer es öffnet und ob es eine
+Kopie einer Aufgabe ist; `_beispiel_hinweise` (Zeile 4945) lebt nur im
+Fenster. Nachweis:
+`build\auswertung\nachpruefung_a8fe954\n1_beispielhinweis_bei_schuelern.py`.
+
+**Zu tun:** Den Hinweis nicht bei der Kopie einer Aufgabe
+(`aufgabe_original` gesetzt) zeigen und das Gezeigte über den Neustart
+hinaus merken, etwa in den Einstellungen mit dem Fingerabdruck der
+Datei. Erledigt, wenn der Nachweis für die Kopie einer Aufgabe keinen
+Hinweis mehr findet und der Test zu Punkt 668 grün bleibt.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. `_beispiel_inhalt_nennen` (`ide/shell/hauptfenster.py`) zeigt den Hinweis nicht mehr, wenn das Projekt die Kopie einer Aufgabe ist (`aufgabe_original` gesetzt), und merkt sich Gezeigtes in den Einstellungen unter `hinweise/beispielinhalt` (höchstens die letzten 200 Einträge) statt nur im offenen Fenster. Test: `test_kopie_einer_aufgabe_bekommt_keinen_beispielhinweis` und `test_hinweis_kommt_wieder_solange_eine_datei_uebrig_ist` (zweites Fenster wie nach einem Neustart: kein zweiter Hinweis) in `tests/test_pruefungsmodus_ablauf.py`; der Test zu Punkt 668 bleibt grün. Gegenprobe: mit dem alten Stand von `ide/` bekommt die Schülerkopie den Hinweis, und das zweite Fenster zeigt ihn erneut.
+
+
+---
+
+## 704. Nach dem Update auf diesen Stand gilt jede Kopie einer Aufgabe mit `.lehrkraft`, `build` oder `dist` als Kopie einer geänderten Aufgabe (gering) ~~(erledigt)~~
+
+**Gemeldet:** 24. November 2026, Nachprüfung 668-701, Stand `a8fe954`.
+Nebenwirkung der Behebung von Punkt 690.
+
+**Beobachtet:** Eine Schülerkopie, angelegt mit dem Stand vor Punkt 690
+aus einer Aufgabe, deren Ordner `.lehrkraft`, `build`, `dist` oder einen
+anderen versteckten Eintrag enthält: nach dem Update meldet
+`aufgabe_geaendert` die Aufgabe als geändert, obwohl die Lehrkraft
+nichts geändert hat. Beim nächsten Öffnen der Aufgabe kommt für jede
+solche Kopie einmal „Aufgabe wurde geändert“ mit „Eigene Kopie öffnen“
+und „Kopie ersetzen“. Wer „Kopie ersetzen“ wählt, bekommt die Aufgabe
+neu, die eigene Arbeit liegt danach in „… (vorher)“. Ohne solche
+Einträge im Aufgabenordner bleibt es still. Betroffen sind gerade die
+Klassen, deren Lehrkraft Notizen in `.lehrkraft` oder eine Exe in
+`dist` neben der Aufgabe liegen hat.
+
+**Ursache:** nachgewiesen. `_NICHT_MITKOPIEREN`
+(`ide/shell/startbild.py:191`) gilt auch für `_fingerabdruck` (Zeile
+602). Der in `.natter-quelle` gespeicherte Fingerabdruck einer alten
+Kopie enthält die jetzt weggelassenen Einträge, `neuer_aufgabenstand`
+(Zeile 696) findet deshalb einen anderen Stand. Nachweis:
+`build\auswertung\nachpruefung_a8fe954\n3_fingerabdruck_nach_update.py`
+(alte Kopie mit der Ausschlussliste von `66d1450` nachgestellt).
+
+**Zu tun:** Einen Fingerabdruck, der nur durch die neu weggelassenen
+Einträge abweicht, als unverändert werten, etwa indem beim Vergleich
+auch der Fingerabdruck nach der alten Liste gebildet wird, solange die
+Kopie ihn trägt. Erledigt, wenn der Nachweis für `.lehrkraft` und
+`dist` „nicht geändert“ findet und eine echte Änderung an `main.py`
+weiter als Änderung erkannt wird.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. `_fingerabdruck` (`ide/shell/startbild.py`) nimmt die Ausschlussliste als Argument. Weicht der Fingerabdruck einer Kopie ab und fehlt in ihrer `.natter-quelle` die neue dritte Zeile `liste-690`, bildet `neuer_aufgabenstand` ihn zusätzlich nach der Liste vor Punkt 690 (`_NICHT_MITKOPIEREN_BIS_690`). Stimmt dieser, gilt die Aufgabe als unverändert, und die Kopie bekommt den Fingerabdruck nach der neuen Liste samt Merker eingetragen; ohne Schreibrecht wird beim nächsten Öffnen wieder verglichen. Neue Kopien tragen den Merker gleich, eine echte Änderung kostet bei ihnen weiter nur einen Durchgang (Punkt 387). Test: `test_alte_kopie_haelt_die_aufgabe_nach_dem_update_fuer_unveraendert` in `tests/test_aufgabe_verteilen.py` (Aufgabe mit `.lehrkraft` und `dist`, Kopie mit altem Fingerabdruck: unverändert; danach eine geänderte Zeit an `main.py`: geändert). Gegenprobe: mit dem alten Stand von `ide/` scheitert der Test schon an der fehlenden alten Liste; der Nachweis `n3_fingerabdruck_nach_update.py` der Nachprüfung meldete dort für `.lehrkraft` und `dist` „geändert“, mit dem neuen Stand „nicht geändert“, ohne solche Einträge in beiden Fällen „nicht geändert“.
+
+
+---
+
+## 705. Eine Datei außerhalb des Projekts, die vor dem Projekt geöffnet wurde, heißt im Reiter wie die Unit des Projekts (gering) ~~(erledigt)~~
+
+**Gemeldet:** 24. November 2026, Nachprüfung 668-701, Stand `a8fe954`.
+Verweis auf Punkt 674.
+
+**Beobachtet:** Ohne offenes Projekt `u_main.py` vom Desktop öffnen,
+danach ein GUI-Projekt öffnen und dessen `u_main.py`: zwei Reiter
+heißen „u_main.py“. Der Reiter der Datei vom Desktop bekommt den Ordner
+nicht dazu, obwohl sie jetzt außerhalb des offenen Projekts liegt.
+Punkt 674 wollte genau das verhindern, dass zwei Reiter verschiedener
+Dateien gleich heißen; wird der falsche Reiter bearbeitet, startet das
+Programm ohne diese Änderungen.
+
+**Ursache:** nachgewiesen. `_reiter_titel`
+(`ide/shell/hauptfenster.py:5736`) wird nur beim Öffnen der Datei,
+beim Ändern-Merker und nach „Speichern unter …“ angewandt;
+`projekt_oeffnen` frischt die Namen offener Reiter nicht auf. Nachweis:
+`build\auswertung\nachpruefung_a8fe954\n7_reiter_ausserhalb.py`.
+
+**Zu tun:** Nach dem Öffnen, Wechseln und Schließen eines Projekts die
+Namen aller Text-Reiter mit `_reiter_titel` neu setzen. Erledigt, wenn
+der Nachweis zwei verschiedene Reiternamen findet.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. Neue Methode `_reiter_titel_auffrischen` (`ide/shell/hauptfenster.py`) setzt die Namen aller Text-Reiter mit `_reiter_titel` neu, samt Änderungsmarke; `projekt_oeffnen` und `projekt_schliessen` rufen sie auf. Test: `test_vorher_geoeffnete_fremde_datei_bekommt_den_ordner_dazu` in `tests/test_hauptfenster_projekt.py` (nach dem Öffnen des Projekts „u_main.py“ und „u_main.py (Desktop)“, nach dem Schließen wieder „u_main.py“). Gegenprobe: mit dem alten Stand von `ide/` heißen beide Reiter „u_main.py“.
+
+
+---
+
+## 706. Speichern scheitert: beim Schreiben der Unit durch den Designer weiter „[Errno 2] No such file or directory“, im Diagrammfenster englischer Text (gering) ~~(erledigt)~~
+
+**Gemeldet:** 24. November 2026, Nachprüfung 668-701, Stand `a8fe954`.
+Verweis auf Punkt 675.
+
+**Beobachtet:** USB-Stick abgezogen oder Datenträger voll, nachgestellt
+wie im Test zu Punkt 675. Doppelklick auf einen Knopf im Designer, der
+die Methode in `u_main.py` anlegen will: „„u_main.py“ konnte nicht
+gespeichert werden: [Errno 2] No such file or directory. Die Methode
+lässt sich deshalb nicht anlegen.“, beim vollen Datenträger „[Errno 28]
+No space left on device“. Beim echten Fehler steht dort zusätzlich der
+Name der Zwischendatei, wie in Punkt 675 beschrieben. Das Diagrammfenster
+meldet „konto_klassen.pdiag lässt sich nicht speichern: No such file or
+directory.“ bzw. „No space left on device.“, ohne Fehlernummer, aber
+englisch. Editor und `.pfm` melden seit Punkt 675 einen deutschen Satz.
+
+**Ursache:** nachgewiesen. `DesignerCanvas._unit_schreiben`
+(`ide/designer/canvas.py:3062`, Meldung Zeile 3074) und das Umbenennen
+(Zeile 2816) setzen den Fehler unverändert ein;
+`DiagrammFenster._speicherfehler_melden` (`ide/diagramm/fenster.py:1412`)
+nimmt `strerror`. `schreibfehler_grund` aus `ide/atomar.py` wird dort
+nicht benutzt. Nachweis:
+`build\auswertung\nachpruefung_a8fe954\n11_speicherfehler_andere_wege.py`.
+
+**Zu tun:** Auch hier `schreibfehler_grund` einsetzen, wie in
+`datei_schreiben_gemeldet`. Erledigt, wenn der Nachweis in keiner der
+vier Meldungen „Errno“, „.tmp“ oder einen englischen Text findet.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. `ide/designer/canvas.py` hat die Hilfsfunktion `_schreibfehler_text`: der Satz aus `schreibfehler_grund`, sonst der Text des Systems ohne Fehlernummer. Sie steht jetzt in `_unit_schreiben`, beim Umbenennen einer Komponente und in `_stapelschritt_gescheitert`. Das Diagrammfenster baut den Text in der neuen Funktion `speicherfehler_text` (`ide/diagramm/fenster.py`) ebenfalls mit `schreibfehler_grund`. Test: `test_unit_aus_dem_designer_und_diagramm_melden_deutsch` in `tests/test_oeffnen_und_speichern.py` (Stick weg und Datenträger voll: „gibt es nicht mehr“ bzw. „kein Platz mehr frei“, kein „Errno“, kein „.tmp“, kein englischer Text). Gegenprobe: mit dem alten Stand von `ide/` scheitert der Test, `speicherfehler_text` gab es dort nicht; der Nachweis `n11_speicherfehler_andere_wege.py` der Nachprüfung findet mit dem neuen Stand in allen vier Meldungen den deutschen Satz.
+
+
+---
+
+## 707. F5: bei vielen Zeilen von `print()` kommt nur ein Teil im Panel „Ausgabe“ an (gering) ~~(erledigt)~~
+
+**Gemeldet:** 24. November 2026, Nachprüfung 668-701, Stand `a8fe954`.
+Verweis auf Punkt 686.
+
+**Beobachtet:** Ein Programm mit Fenster gibt in `form_create` 20.000
+Zeilen mit `print()` aus und schließt sich 0,1 s danach. Mit Strg+F5
+stehen im Panel die letzten 5.000 Zeilen bis „Zeile 19999“ und
+„Programm beendet“. Mit F5 endet die Ausgabe in drei Läufen bei „Zeile
+4241“ bis „Zeile 5191“; was danach kam, fehlt ohne Hinweis, und die
+letzte Zeile ist teils abgeschnitten („Zeile“). Wer die letzten Werte
+einer Schleife sucht, sieht also ältere Zeilen und hält sie für das
+Ende. Bei 50 und 2.000 Zeilen kam alles an. Die Oberfläche stand dabei
+nie länger als 0,13 s still.
+
+**Ursache:** Wirkung nachgewiesen, Mechanismus vermutet. Schon
+`DebugSitzung._ausgabe_verarbeiten`
+(`ide/debugger/debug_sitzung.py:340`) bekommt nur rund 4.200 der
+20.000 Zeilen; vermutlich schickt debugpy beim Programmende die
+restlichen Ereignisse `output` nicht mehr, oder sie gehen nach
+`terminated` (Zeile 332) verloren. Nachweis:
+`build\auswertung\nachpruefung_a8fe954\n5_printflut_unter_f5.py`.
+
+**Zu tun:** Ursache klären. Gehen Zeilen verloren, im Panel darauf
+hinweisen (etwa „Ein Teil der Ausgabe fehlt, mit Strg+F5 erscheint sie
+vollständig.“) oder die Ausgabe auch unter F5 über ein Rohr lesen.
+Erledigt, wenn der Nachweis mit 20.000 Zeilen unter F5 „Zeile 19999“
+oder den Hinweis findet.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache geklärt: die Zeilen fehlten schon bei debugpy. Auch ein Nachlauf, der nach `terminated` noch bis zu 5 s auf Ereignisse `output` wartete, brachte keine weitere Zeile; debugpy schickt den Rest beim Programmende nicht mehr. Ein Programm mit Fenster schreibt unter F5 deshalb jetzt in ein Rohr wie bei Strg+F5 (`debugpy_aufruf` in `ide/debugger/dap_client.py`: `stdout` als Rohr, `stderr` dazu, UTF-8, ungepuffert, damit die Ausgabe auch an einem Haltepunkt schon dasteht, und `PYDEVD_DISABLE_FILE_VALIDATION`, sonst stünde die englische Warnung von debugpy zu „frozen modules“ im Panel). `attach` schickt `redirectOutput` immer als `false`. `DebugSitzung` meldet den Prozess mit dem neuen Signal `programm_gestartet`; das Hauptfenster hängt daran denselben `AusgabeLeser` wie bei Strg+F5 (`_ausgabe_leser_starten` nimmt dafür den Prozess entgegen). Das Signal `ausgabe` und `_ausgabe_verarbeiten` sind entfallen, mit ihnen `test_ausgabe_kommt_in_ganzen_zeilen`. Messung mit einer Kopie des Nachweises (`build/auswertung/behebung_702ff/n5_printflut_unter_f5.py`): unter F5 kommen bei 50, 2.000 und 20.000 Zeilen alle bis zur letzten an, bei 20.000 wie bei Strg+F5 die letzten 5.000 mit dem Hinweis auf die weggefallenen; die Oberfläche stand höchstens 0,12 s still. Test: `test_f5_bringt_auch_viele_zeilen_von_print_vollstaendig` in `tests/test_hauptfenster_debugger.py` („Zeile 19999“ im Panel, keine Warnung von debugpy); der Test zu Punkt 686 bleibt grün. Gegenprobe: mit dem alten Stand von `ide/` endet die Ausgabe bei rund „Zeile 5200“.
+

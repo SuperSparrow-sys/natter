@@ -1076,3 +1076,27 @@ def test_nach_speichern_liegt_der_text_im_ordner_mit_dem_bisherigen_stand(
     vorher = kopie.parent.parent / "Ampel (vorher)"
     assert _lesen(vorher / "u_main.py") == "x = 3\n"
     assert _lesen(kopie.parent / "u_main.py") == "x = 1\n"
+
+
+def test_alte_kopie_haelt_die_aufgabe_nach_dem_update_fuer_unveraendert(
+    tmp_path: Path,
+) -> None:
+    """Punkt 704: seit Punkt 690 fehlen versteckte Einträge, `build` und
+    `dist` im Fingerabdruck. Eine Kopie von davor hielt deshalb jede
+    Aufgabe mit `.lehrkraft` oder `dist` für geändert."""
+    datei = _aufgabe(tmp_path / "Tausch" / "Ampel")
+    (datei.parent / ".lehrkraft").mkdir()
+    (datei.parent / ".lehrkraft" / "notiz.txt").write_text("Lösung", encoding="utf-8")
+    (datei.parent / "dist").mkdir()
+    (datei.parent / "dist" / "Ampel.exe").write_bytes(b"MZ")
+    kopie = startbild.aufgabe_kopieren(datei, tmp_path / "Natter").parent
+    zeilen = startbild._quellangaben(kopie)
+    alt = startbild._fingerabdruck(datei.parent, startbild._NICHT_MITKOPIEREN_BIS_690)
+    (kopie / QUELLDATEI).write_text(f"{zeilen[0]}\n{alt}\n", encoding="utf-8")
+
+    assert not aufgabe_geaendert(kopie)
+    assert startbild._quellangaben(kopie)[1] == startbild._fingerabdruck(datei.parent)
+
+    zeit = (datei.parent / "main.py").stat().st_mtime + 60
+    os.utime(datei.parent / "main.py", (zeit, zeit))
+    assert aufgabe_geaendert(kopie)

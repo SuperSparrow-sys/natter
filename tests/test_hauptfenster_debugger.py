@@ -265,3 +265,50 @@ def test_programm_mit_fenster_zeigt_print_und_haelt_im_ereignis(
     finally:
         if fenster.debug_sitzung is not None:
             fenster._debugger_stoppen_aktion()
+
+
+def test_f5_bringt_auch_viele_zeilen_von_print_vollstaendig(
+    qtbot, tmp_path: Path, hauptfenster  # noqa: ANN001
+) -> None:
+    """Punkt 707: über die Ereignisse von debugpy kamen von 20.000
+    Zeilen nur rund 5.000 an, wenn das Programm gleich danach endete.
+    Jetzt liest Natter das Rohr wie bei Strg+F5; dabei darf die
+    englische Warnung von debugpy nicht im Panel stehen."""
+    from ide.codegen.design import design_datei_erzeugen
+    from ide.project.neu import projekt_erzeugen
+
+    ordner = tmp_path / "Flut"
+    projekt_erzeugen("gui", ordner, "Flut")
+    pfm = json.loads((ordner / "u_main.pfm").read_text(encoding="utf-8"))
+    pfm["events"] = {"on_create": "form_create"}
+    (ordner / "u_main.pfm").write_text(json.dumps(pfm), encoding="utf-8")
+    design_datei_erzeugen(ordner / "u_main.pfm", ordner / "u_main_design.py")
+    (ordner / "u_main.py").write_text(
+        "from PySide6.QtCore import QTimer\n"
+        "from u_main_design import Form1Design\n\n\n"
+        "class Form1(Form1Design):\n"
+        "    def form_create(self, sender):\n"
+        "        for i in range(20000):\n"
+        "            print('Zeile', i)\n"
+        "        QTimer.singleShot(100, self.close)\n",
+        encoding="utf-8",
+    )
+    fenster = hauptfenster
+    fenster.projekt_oeffnen(ordner / "Flut.natter")
+
+    def ausgabe() -> list[str]:
+        return [
+            fenster.ausgabe_liste.item(i).text()
+            for i in range(fenster.ausgabe_liste.count())
+        ]
+
+    try:
+        fenster._projekt_mit_debugger_starten_aktion()
+        qtbot.waitUntil(lambda: fenster.debug_sitzung is None, timeout=DEBUG_ZEITGRENZE)
+        qtbot.waitUntil(
+            lambda: any(z.endswith("  Zeile 19999") for z in ausgabe()), timeout=10_000
+        )
+    finally:
+        if fenster.debug_sitzung is not None:
+            fenster._debugger_stoppen_aktion()
+    assert not any("Debugger warning" in z or "frozen" in z for z in ausgabe())

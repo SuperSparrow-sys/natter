@@ -179,7 +179,7 @@ from ide.shell.startbild import (
     aufgabe_original,
     aufgabe_stand_merken,
     aufgabe_zuruecksetzen,
-    beispiel_datei_nach_inhalt,
+    beispiel_dateien_nach_inhalt,
     beispiel_kopieren,
     beispiel_nach_inhalt,
     beispiel_original,
@@ -227,6 +227,8 @@ _FREMDE_ENDUNGEN = {
 #: Schlüssel in den Einstellungen: der Ordner, in dem zuletzt in einem
 #: Datei-Dialog etwas gewählt wurde (Punkt 408).
 _LETZTER_ORDNER = "dialoge/letzter_ordner"
+# Schon gezeigte Hinweise auf Dateien aus einem Beispiel (Punkt 702, 703).
+_BEISPIEL_HINWEISE = "hinweise/beispielinhalt"
 
 MENUETITEL = (
     "Datei",
@@ -646,21 +648,29 @@ def _projektdatei_zu(pfad: Path) -> Path:
     return pfad
 
 
-def _beispiel_nur_nach_inhalt(pfad: Path) -> tuple[Path, Path] | None:
-    """`(Beispielordner, Datei)`, wenn das Projekt in `pfad` nur
-    wegen einer unveränderten Datei aus einem Beispiel als Beispiel
-    gilt, nicht wegen seiner Projektdatei - sonst `None`.
+def _beispiel_nur_nach_inhalt(pfad: Path) -> list[tuple[Path, Path]]:
+    """Jede `(Beispielordner, Datei)`, wegen der das Projekt in `pfad`
+    als Beispiel gilt, wenn es das nur wegen unveränderter Dateien aus
+    einem Beispiel tut, nicht wegen seiner Projektdatei - sonst leer.
 
     Das ist der Fall einer Aufgabe oder Klausur, die eine Unit oder
     ein Diagramm aus einem Beispiel übernimmt (Punkt 668). Die
     Lehrkraft erfährt es beim Öffnen, die Meldung im Prüfungsmodus
-    nennt die Datei."""
+    nennt die Dateien."""
     pfad = Path(pfad)
     ordner = pfad if pfad.is_dir() else pfad.parent
     if ist_beispiel_original(ordner) or beispiel_original(ordner):
-        return None
+        return []
     einzeln = pfad.is_file() and pfad.suffix != ".natter"
-    return beispiel_datei_nach_inhalt(pfad if einzeln else ordner)
+    return beispiel_dateien_nach_inhalt(pfad if einzeln else ordner)
+
+
+def _beispiel_treffer_text(ordner: Path, treffer: list[tuple[Path, Path]]) -> str:
+    """„Klausur“ enthält „a“ und „b“ unverändert aus dem Beispiel „06“."""
+    dateien = _aufzaehlung([datei.name for _, datei in treffer])
+    namen = sorted({beispiel.name for beispiel, _ in treffer})
+    wort = "dem Beispiel" if len(namen) == 1 else "den Beispielen"
+    return f"„{ordner.name}“ enthält {dateien} unverändert aus {wort} {_aufzaehlung(namen)}"
 
 
 def _beispiel_projektordner(pfad: Path) -> Path | None:
@@ -4255,17 +4265,15 @@ class HauptFenster(QMainWindow):
         if ordner is None:
             return False
         treffer = _beispiel_nur_nach_inhalt(Path(pfad))
-        if treffer is None:
+        if not treffer:
             text = (
                 f"„{ordner.name}“ ist ein mitgeliefertes Beispielprojekt "
                 "oder eine Kopie davon."
             )
         else:
-            beispiel, datei = treffer
             text = (
-                f"„{ordner.name}“ enthält „{datei.name}“ unverändert aus "
-                f"dem Beispiel „{beispiel.name}“ und gilt deshalb als "
-                "Beispiel."
+                f"{_beispiel_treffer_text(ordner, treffer)} und gilt "
+                "deshalb als Beispiel."
             )
         QMessageBox.information(
             self, "Beispielprojekt gesperrt",
@@ -4407,6 +4415,7 @@ class HauptFenster(QMainWindow):
         self.startbild.aufbauen()
         self.explorer.projekt_anzeigen(self.projekt)
         self._formular_docks_anpassen()
+        self._reiter_titel_auffrischen()
         self.statusBar().showMessage(f"Projekt {self.projekt.name} geöffnet")
         self._zuruecksetzen_pruefen()
         # Angeboten wird auch bei einer fremden Sperre: welcher Anteil
@@ -4453,6 +4462,7 @@ class HauptFenster(QMainWindow):
         self.explorer.leeren()
         self.objektinspektor.leeren()
         self._formular_docks_anpassen()
+        self._reiter_titel_auffrischen()
         self._zuruecksetzen_pruefen()
         self.startbild.offenes_projekt = None
         self.startbild.aufbauen()
@@ -4937,24 +4947,38 @@ class HauptFenster(QMainWindow):
         return projekt
 
     def _beispiel_inhalt_nennen(self, pfad: Path) -> None:
-        treffer = _beispiel_nur_nach_inhalt(pfad)
-        if treffer is None:
-            return
+        """Der Hinweis zu Punkt 668. Nicht bei der Kopie einer Aufgabe:
+        er richtet sich an die Lehrkraft, nicht an die Klasse (Punkt
+        703). Gemerkt wird er in den Einstellungen mit den genannten
+        Dateien; bleibt nach einer Änderung eine übrig, kommt er mit
+        dieser wieder (Punkt 702)."""
         ordner = pfad if pfad.is_dir() else pfad.parent
-        schluessel = _dateischluessel(ordner)
-        gezeigt = self.__dict__.setdefault("_beispiel_hinweise", set())
+        if aufgabe_original(ordner) is not None:
+            return
+        treffer = _beispiel_nur_nach_inhalt(pfad)
+        if not treffer:
+            return
+        schluessel = "|".join(
+            [_dateischluessel(ordner)]
+            + sorted(_dateischluessel(datei) for _, datei in treffer)
+        )
+        gezeigt = self._design_einstellungen.value(_BEISPIEL_HINWEISE, [])
+        gezeigt = [gezeigt] if isinstance(gezeigt, str) else list(gezeigt or [])
         if schluessel in gezeigt:
             return
-        gezeigt.add(schluessel)
-        beispiel, datei = treffer
+        self._design_einstellungen.setValue(
+            _BEISPIEL_HINWEISE, [*gezeigt, schluessel][-200:]
+        )
+        self._design_einstellungen.sync()
+        mehrere = len(treffer) > 1
         QMessageBox.information(
             self, "Im Prüfungsmodus gesperrt",
-            f"„{datei.name}“ in „{ordner.name}“ gleicht einer Datei aus "
-            f"dem Beispiel „{beispiel.name}“. Im Prüfungsmodus lässt "
-            "sich dieses Projekt deshalb nicht öffnen, auch nicht als "
-            "eigene Kopie.\n\nGilt es als Aufgabe für eine Prüfung, "
-            "genügt eine kleine Änderung an der Datei, etwa ein "
-            "Kommentar.",
+            f"{_beispiel_treffer_text(ordner, treffer)}. Im Prüfungsmodus "
+            "lässt sich dieses Projekt deshalb nicht öffnen, auch nicht "
+            "als eigene Kopie.\n\nGilt es als Aufgabe für eine Prüfung, "
+            "genügt eine kleine Änderung an "
+            + ("jeder dieser Dateien" if mehrere else "der Datei")
+            + ", etwa ein Kommentar.",
         )
 
     def _projekt_oeffnen_gemeldet(self, pfad: Path) -> Projekt | None:
@@ -5640,6 +5664,19 @@ class HauptFenster(QMainWindow):
             return
         basisname = self._reiter_titel(Path(editor.property(_PFAD_EIGENSCHAFT)))
         self.editor_tabs.setTabText(index, f"{basisname} ●" if geaendert else basisname)
+
+    def _reiter_titel_auffrischen(self) -> None:
+        """Setzt die Namen aller Text-Reiter neu, nachdem ein Projekt
+        geöffnet oder geschlossen wurde: eine vorher geöffnete Datei
+        liegt dann womöglich außerhalb des Projekts (Punkt 705)."""
+        for index in range(self.editor_tabs.count()):
+            editor = self.editor_tabs.widget(index)
+            pfad = editor.property(_PFAD_EIGENSCHAFT)
+            if not isinstance(editor, QPlainTextEdit) or not pfad:
+                continue
+            name = self._reiter_titel(Path(pfad))
+            geaendert = editor.document().isModified()
+            self.editor_tabs.setTabText(index, f"{name} ●" if geaendert else name)
 
     def _reiter_schliessen_fragen(self) -> QMessageBox.StandardButton:
         """Eigene Methode, damit Tests die Antwort vorgeben können."""
@@ -9436,7 +9473,7 @@ class HauptFenster(QMainWindow):
         )
         return False
 
-    def _ausgabe_leser_starten(self) -> None:
+    def _ausgabe_leser_starten(self, prozess: subprocess.Popen | None = None) -> None:
         """Hängt den Leser an die Ausgabe des gestarteten Programms.
 
         Ein GUI-Programm läuft ohne Konsolenfenster; was es schreibt,
@@ -9444,9 +9481,13 @@ class HauptFenster(QMainWindow):
         Rohr hält das Programm an, sobald es genug geschrieben hat. Ein
         Konsolenprojekt hat sein eigenes Fenster und braucht den Leser
         nicht.
+
+        `prozess` ist das Programm unter dem Debugger (Punkt 707), sonst
+        das mit Strg+F5 gestartete.
         """
         self._ausgabe_leser_beenden()
-        prozess = self.laufender_prozess
+        if prozess is None:
+            prozess = self.laufender_prozess
         if prozess is None or prozess.stdout is None:
             return
         leser = AusgabeLeser(prozess, grenze=AUSGABE_GRENZE)
@@ -10213,6 +10254,7 @@ class HauptFenster(QMainWindow):
         self.debug_sitzung.antwort.connect(self._debugger_antwort)
         self.debug_sitzung.angehalten.connect(self._debugger_angehalten)
         self.debug_sitzung.beendet.connect(self._debugger_beendet)
+        self.debug_sitzung.programm_gestartet.connect(self._ausgabe_leser_starten)
         self.debug_sitzung.fehler.connect(self._debugger_fehler)
         self.debug_sitzung.aufrufstapel_bereit.connect(self._debugger_aufrufstapel_bereit)
         self.debug_sitzung.bereiche_bereit.connect(self._debugger_bereiche_bereit)
@@ -10359,6 +10401,8 @@ class HauptFenster(QMainWindow):
         editor.setTextCursor(cursor)
 
     def _debugger_beendet(self, exitcode: int) -> None:
+        # Den Rest der Ausgabe holt die Uhr des Lesers ab, ohne dass die
+        # Oberfläche auf das Ende des Rohrs wartet (Punkt 707).
         self.statusBar().showMessage(
             f"Debugger beendet, das Programm endete mit Rückgabewert {exitcode}. 0 heißt: ohne "
             f"Fehler."

@@ -447,6 +447,44 @@ def test_stick_weg_oder_voll_meldet_deutsch_mit_speichern_unter(
         assert "Errno" not in text and ".tmp" not in text
 
 
+@pytest.mark.parametrize(
+    ("fehlernummer", "erwartet"),
+    [(2, "gibt es nicht mehr"), (28, "kein Platz mehr frei")],
+    ids=["stick_gezogen", "datentraeger_voll"],
+)
+def test_unit_aus_dem_designer_und_diagramm_melden_deutsch(
+    fenster: HauptFenster, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    fehlernummer: int, erwartet: str,
+) -> None:
+    """Punkt 706: das Schreiben der Unit durch den Designer meldete
+    weiter „[Errno 2] No such file or directory“ samt Zwischendatei,
+    das Diagrammfenster den englischen Text des Systems."""
+    import os
+
+    from ide.designer.canvas import DesignerCanvas
+    from ide.diagramm.fenster import speicherfehler_text
+
+    designer: list[str] = []
+    monkeypatch.setattr(
+        DesignerCanvas, "_meldung_zeigen",
+        lambda self, text: designer.append(text),
+    )
+    formular = fenster.designer_oeffnen(_formular_anlegen(tmp_path / "f"))
+    canvas = fenster._widget_zu_canvas[formular._qwidget]
+
+    def _scheitern(_fd: int) -> None:
+        raise OSError(fehlernummer, os.strerror(fehlernummer))
+
+    monkeypatch.setattr(os, "fsync", _scheitern)
+    assert not canvas._unit_schreiben("x = 1\n", "Die Methode fehlt.")
+    fehler = OSError(fehlernummer, os.strerror(fehlernummer), str(tmp_path / "a.pdiag"))
+
+    for text in (designer[-1], speicherfehler_text(tmp_path / "a.pdiag", fehler)):
+        assert erwartet in text
+        assert "Errno" not in text and ".tmp" not in text
+        assert os.strerror(fehlernummer) not in text
+
+
 # -- Rückgängig ---------------------------------------------------------
 
 
