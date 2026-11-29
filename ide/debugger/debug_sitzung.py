@@ -15,6 +15,7 @@ Worker-Thread, ohne selbst zu sperren.
 from __future__ import annotations
 
 import queue
+import subprocess
 import threading
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from ide.debugger.dap_client import (
 )
 
 _ABFRAGE_INTERVALL = 0.05
+_ENDE_ABWARTEN = 1.0
 
 
 class DebugSitzung(QObject):
@@ -243,7 +245,7 @@ class DebugSitzung(QObject):
 
         if self._laeuft and not self.client.gestoppt:
             self._laeuft = False
-            self.beendet.emit(self._letzter_exitcode)
+            self.beendet.emit(self._rueckgabewert())
 
     def _ausstehende_befehle_abarbeiten(self) -> None:
         while not self.client.gestoppt:
@@ -326,4 +328,18 @@ class DebugSitzung(QObject):
             self._letzter_exitcode = (ereignis.get("body") or {}).get("exitCode", 0)
         elif name == "terminated":
             self._laeuft = False
-            self.beendet.emit(self._letzter_exitcode)
+            self.beendet.emit(self._rueckgabewert())
+
+    def _rueckgabewert(self) -> int:
+        """Der Rückgabewert des Programms. debugpy schickt `exited` bei
+        einem Fehler beim Laden, bei `sys.exit(3)` und `os._exit(3)`
+        nicht; `beendet` meldete dann 0 (Punkt 713). Der Prozess weiß
+        es, sobald er zu Ende ist; gewartet wird darauf höchstens eine
+        Sekunde, im Lesefaden, nicht in der Oberfläche."""
+        prozess = self.client.prozess
+        if prozess is not None:
+            try:
+                return prozess.wait(timeout=_ENDE_ABWARTEN)
+            except subprocess.TimeoutExpired:
+                pass
+        return self._letzter_exitcode

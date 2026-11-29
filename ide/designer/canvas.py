@@ -3065,6 +3065,13 @@ class DesignerCanvas(QObject):
             # Deutsch wie beim Schreiben, ohne Fehlernummer (Punkt 710).
             if isinstance(fehler, FileNotFoundError) and self.unit_pfad.parent.is_dir():
                 grund = "Die Datei gibt es nicht mehr."
+            elif isinstance(fehler, PermissionError):
+                # Statt „Permission denied“ (Punkt 715).
+                grund = (
+                    "Ein anderes Programm hält die Datei gerade fest, etwa "
+                    "ein Virenscanner, ein Editor oder die Synchronisation "
+                    "eines Netzlaufwerks."
+                )
             else:
                 grund = _schreibfehler_text(fehler, self.unit_pfad)
             self._meldung_zeigen(

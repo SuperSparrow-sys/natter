@@ -9253,9 +9253,9 @@ class HauptFenster(QMainWindow):
         if self._vorstart_pruefung_blockiert():
             return
 
-        # Eine noch offene Endzeile von F5 gehört nicht in diesen Lauf.
-        self._debug_ende = None
         self._ausgabe_leser_beenden()
+        # Eine noch offene Endzeile von F5 kommt vor diesen Lauf (Punkt 714).
+        self._offene_debug_endzeile_schreiben()
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
         lademarke = self._lademarke_fuer(self.projekt)
@@ -9340,9 +9340,9 @@ class HauptFenster(QMainWindow):
                 "main": datei.name,
             },
         )
-        # Eine noch offene Endzeile von F5 gehört nicht in diesen Lauf.
-        self._debug_ende = None
         self._ausgabe_leser_beenden()
+        # Eine noch offene Endzeile von F5 kommt vor diesen Lauf (Punkt 714).
+        self._offene_debug_endzeile_schreiben()
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
         lademarke = self._lademarke_fuer(projekt)
@@ -9919,20 +9919,28 @@ class HauptFenster(QMainWindow):
         Fenster läuft (Abschnitt 7.8) und sich nicht von selbst
         zurückmeldet."""
         if self.laufender_prozess is None:
+            # Ein Konsolenprogramm unter F5 meldet das wartende Fenster
+            # genauso (Punkt 714); sein Ende meldet `_debugger_beendet`.
+            if self.debug_sitzung is not None:
+                self._wartendes_fenster_melden()
+                return
             self._laufzeit_uhr.stop()
             return
         code = self.laufender_prozess.poll()
         if code is None:
-            if self._programm_wartet_nur_noch() and not self._ende_gemeldet:
-                self._ende_gemeldet = True
-                self.ausgabe_zeile(
-                    "Programm beendet - das Konsolenfenster wartet auf die "
-                    "Eingabetaste. Ein neuer Start schließt es."
-                )
+            self._wartendes_fenster_melden()
             return
         self._laufzeit_uhr.stop()
         self.programmende_melden(code)
         self.laufender_prozess = None
+
+    def _wartendes_fenster_melden(self) -> None:
+        if self._programm_wartet_nur_noch() and not self._ende_gemeldet:
+            self._ende_gemeldet = True
+            self.ausgabe_zeile(
+                "Programm beendet - das Konsolenfenster wartet auf die "
+                "Eingabetaste. Ein neuer Start schließt es."
+            )
 
     def _programm_auftrag_beenden(self) -> bool:
         """Beendet, was im Auftragsobjekt des letzten Programms noch
@@ -10267,9 +10275,9 @@ class HauptFenster(QMainWindow):
         self._aktueller_thread_id = None
         self._faden_id = None
         # Das Panel „Ausgabe“ wie bei Strg+F5 (Punkt 709).
-        # Eine noch offene Endzeile von F5 gehört nicht in diesen Lauf.
-        self._debug_ende = None
         self._ausgabe_leser_beenden()
+        # Eine noch offene Endzeile von F5 kommt vor diesen Lauf (Punkt 714).
+        self._offene_debug_endzeile_schreiben()
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
         self.ausgabe_zeile(
@@ -10307,6 +10315,9 @@ class HauptFenster(QMainWindow):
             ),
         )
         self.statusBar().showMessage(f"{self.projekt.name} gestartet (mit Debugger)")
+        if self.projekt.typ == "console":
+            # Sieht nach dem wartenden Konsolenfenster (Punkt 714).
+            self._laufzeit_uhr.start()
         sitzung = self.debug_sitzung
         self._ladeanzeige_starten(
             lambda: sitzung.client.prozess if self.debug_sitzung is sitzung else None,
@@ -10465,7 +10476,14 @@ class HauptFenster(QMainWindow):
             self._debug_ende_versuche += 1
             QTimer.singleShot(100, self._debug_ende_melden)
             return
-        self._debug_ende = None
+        self._offene_debug_endzeile_schreiben()
+
+    def _offene_debug_endzeile_schreiben(self) -> None:
+        """Schreibt die noch offene Endzeile eines Laufs mit F5, sonst
+        nichts (Punkte 709, 714)."""
+        code, self._debug_ende = self._debug_ende, None
+        if code is None:
+            return
         self._ausgabe_abholen()
         self.programmende_melden(code, wo_nennen=False)
 
@@ -10744,6 +10762,12 @@ class HauptFenster(QMainWindow):
             self._faden_id = None
             self._startaktionen_pruefen()
             gestoppt.append("Debugger")
+            # Wie bei Strg+F5, mit der restlichen Ausgabe darüber
+            # (Punkt 714).
+            self._ausgabe_leser_beenden()
+            self.ausgabe_zeile("Programm über „Start → Stopp“ beendet")
+            self._start_zeitpunkt = None
+            self._debug_ende = None
         if self.laufender_prozess is not None and self.laufender_prozess.poll() is None:
             prozessbaum_beenden(self.laufender_prozess)
             self._laufzeit_uhr.stop()

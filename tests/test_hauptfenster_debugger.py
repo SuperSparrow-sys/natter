@@ -390,3 +390,104 @@ def test_f5_leert_das_panel_und_nennt_start_und_ende(
     assert zeilen[0] == "Kurz mit Debugger gestartet (main.py)"
     assert zeilen[1:-1] == ["Lauf"]
     assert zeilen[-1].startswith("Programm beendet (Code 0) nach ")
+
+
+def test_f5_meldet_den_rueckgabewert_des_prozesses(
+    qtbot, tmp_path: Path, hauptfenster  # noqa: ANN001
+) -> None:
+    """Punkt 713: bei `sys.exit(3)` schickt debugpy kein `exited`, und
+    F5 meldete „Programm beendet (Code 0)“."""
+    fenster = hauptfenster
+    fenster.projekt_oeffnen(_fenster_projekt(
+        tmp_path / "Ende",
+        "import sys\n\n"
+        "from PySide6.QtCore import QTimer\n"
+        "from u_main_design import Form1Design\n\n\n"
+        "class Form1(Form1Design):\n"
+        "    def form_create(self, sender):\n"
+        "        QTimer.singleShot(100, lambda: sys.exit(3))\n",
+    ))
+    try:
+        fenster._projekt_mit_debugger_starten_aktion()
+        qtbot.waitUntil(lambda: fenster.debug_sitzung is None, timeout=DEBUG_ZEITGRENZE)
+        qtbot.waitUntil(
+            lambda: any(z.startswith("Programm beendet") for z in _ausgabe_ohne_zeit(fenster)),
+            timeout=5_000,
+        )
+    finally:
+        if fenster.debug_sitzung is not None:
+            fenster._debugger_stoppen_aktion()
+    assert _ausgabe_ohne_zeit(fenster)[-1].startswith("Programm beendet (Code 3) nach ")
+    assert "Rückgabewert 3" in fenster.statusBar().currentMessage()
+
+
+def test_f5_stopp_schreibt_die_endzeile(
+    qtbot, tmp_path: Path, hauptfenster  # noqa: ANN001
+) -> None:
+    """Punkt 714 a: nach „Start → Stopp“ blieb ein Lauf mit F5 im Panel
+    offen; Strg+F5 schreibt eine Zeile zum Stopp."""
+    fenster = hauptfenster
+    fenster.projekt_oeffnen(_fenster_projekt(
+        tmp_path / "Tick",
+        "from PySide6.QtCore import QTimer\n"
+        "from u_main_design import Form1Design\n\n\n"
+        "class Form1(Form1Design):\n"
+        "    def form_create(self, sender):\n"
+        "        print('läuft')\n"
+        "        QTimer.singleShot(30000, self.close)\n",
+    ))
+    try:
+        fenster._projekt_mit_debugger_starten_aktion()
+        qtbot.waitUntil(lambda: "läuft" in _ausgabe_ohne_zeit(fenster), timeout=DEBUG_ZEITGRENZE)
+    finally:
+        if fenster.debug_sitzung is not None:
+            fenster._debugger_stoppen_aktion()
+    assert _ausgabe_ohne_zeit(fenster)[-2:] == ["läuft", "Programm über „Start → Stopp“ beendet"]
+
+
+def test_f5_meldet_das_wartende_konsolenfenster(
+    hauptfenster, tmp_path: Path  # noqa: ANN001
+) -> None:
+    """Punkt 714 b: wartete das Fenster eines Konsolenprogramms unter F5
+    auf die Eingabetaste, kam keine Zeile dazu. Nachgestellt mit der
+    Endmarke, die die Hülle am Ende anlegt."""
+    fenster = hauptfenster
+    marke = tmp_path / "ende.marke"
+    marke.write_text("", encoding="utf-8")
+    fenster._endmarke = marke
+    fenster.debug_sitzung = object()
+    try:
+        fenster._programmende_pruefen()
+        fenster._programmende_pruefen()
+    finally:
+        fenster.debug_sitzung = None
+
+    assert _ausgabe_ohne_zeit(fenster) == [
+        "Programm beendet - das Konsolenfenster wartet auf die Eingabetaste. "
+        "Ein neuer Start schließt es."
+    ]
+
+
+def test_offene_endzeile_von_f5_kommt_vor_dem_naechsten_lauf(
+    qtbot, tmp_path: Path, hauptfenster  # noqa: ANN001
+) -> None:
+    """Punkt 714 c: wer gleich nach dem Ende eines Laufs mit F5 neu
+    startete, verlor dessen Endzeile."""
+    fenster = hauptfenster
+    fenster._design_einstellungen.setValue("ausgabe/vor_start_leeren", False)
+    fenster.projekt_oeffnen(_fenster_projekt(
+        tmp_path / "Kurz",
+        "from PySide6.QtCore import QTimer\n"
+        "from u_main_design import Form1Design\n\n\n"
+        "class Form1(Form1Design):\n"
+        "    def form_create(self, sender):\n"
+        "        QTimer.singleShot(100, self.close)\n",
+    ))
+    fenster._debug_ende = 0
+    try:
+        fenster._projekt_starten_aktion()
+    finally:
+        fenster.kindprozesse_beenden()
+    zeilen = _ausgabe_ohne_zeit(fenster)
+    assert zeilen[0] == "Programm beendet (Code 0)"
+    assert zeilen[1] == "Kurz gestartet (main.py)"

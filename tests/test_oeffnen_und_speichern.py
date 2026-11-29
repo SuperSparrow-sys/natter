@@ -606,3 +606,28 @@ def test_designer_meldet_eine_unlesbare_unit_deutsch(
     assert "USB-Stick" in meldungen[1]
     for text in meldungen:
         assert "Errno" not in text and "No such file" not in text
+
+
+def test_designer_meldet_eine_gesperrte_unit_deutsch(
+    fenster: HauptFenster, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Punkt 715: eine von einem anderen Programm gesperrte Unit meldete
+    „Permission denied“."""
+    from ide.designer import canvas as canvas_modul
+    from ide.designer.canvas import DesignerCanvas
+
+    meldungen: list[str] = []
+    monkeypatch.setattr(
+        DesignerCanvas, "_meldung_zeigen", lambda self, text: meldungen.append(text)
+    )
+    formular = fenster.designer_oeffnen(_formular_anlegen(tmp_path / "f"))
+    canvas = fenster._widget_zu_canvas[formular._qwidget]
+
+    def gesperrt(_pfad):  # noqa: ANN001, ANN202
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(canvas_modul, "unit_lesen", gesperrt)
+    assert canvas._unit_lesen_oder_melden("Die Methode fehlt.") is None
+
+    assert "anderes Programm" in meldungen[0]
+    assert "Permission" not in meldungen[0]
