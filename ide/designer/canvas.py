@@ -174,8 +174,23 @@ SCHREIB_VERZOEGERUNG_MS = 400
 
 def _schreibfehler_text(fehler: OSError, pfad: Path) -> str:
     """Der deutsche Satz aus `schreibfehler_grund`, sonst der Text des
-    Systems ohne Fehlernummer und Zwischendatei (Punkte 675, 706)."""
-    return schreibfehler_grund(fehler, pfad) or f"\n{fehler.strerror or fehler}"
+    Systems ohne Fehlernummer und Zwischendatei (Punkte 675, 706), in
+    derselben Zeile wie der Satz davor (Punkt 719)."""
+    return schreibfehler_grund(fehler, pfad) or f"{fehler.strerror or fehler}."
+
+
+def _lesefehler_text(fehler: OSError, pfad: Path) -> str:
+    """Warum sich die Unit `pfad` nicht lesen lässt, als deutscher Satz
+    (Punkte 710, 715, 719)."""
+    if isinstance(fehler, FileNotFoundError) and pfad.parent.is_dir():
+        return "Die Datei gibt es nicht mehr."
+    if isinstance(fehler, PermissionError):
+        return (
+            "Ein anderes Programm hält die Datei gerade fest, etwa ein "
+            "Virenscanner, ein Editor oder die Synchronisation eines "
+            "Netzlaufwerks."
+        )
+    return _schreibfehler_text(fehler, pfad)
 
 
 def _am_raster(wert: int, raster: int = RASTER) -> int:
@@ -2805,6 +2820,13 @@ class DesignerCanvas(QObject):
                         f"„{self.unit_pfad.name}“ ist nicht in UTF-8 "
                         f"gespeichert. {folge}"
                     ) from None
+                except OSError as fehler:
+                    # Wie beim Doppelklick, statt der allgemeinen
+                    # Fehlermeldung von Natter (Punkt 719).
+                    raise ValueError(
+                        f"„{self.unit_pfad.name}“ lässt sich nicht lesen: "
+                        f"{_lesefehler_text(fehler, self.unit_pfad)} {folge}"
+                    ) from fehler
             # Steht die neue Methode schon in der Unit, etwa von einer
             # gelöschten Komponente gleichen Namens, gäbe es sie danach
             # zweimal, und Python benutzte nur die zweite (Punkt 140).
@@ -3062,20 +3084,9 @@ class DesignerCanvas(QObject):
                 "„Speichern unter“ mit der Codierung „UTF-8“ neu speichern."
             )
         except OSError as fehler:
-            # Deutsch wie beim Schreiben, ohne Fehlernummer (Punkt 710).
-            if isinstance(fehler, FileNotFoundError) and self.unit_pfad.parent.is_dir():
-                grund = "Die Datei gibt es nicht mehr."
-            elif isinstance(fehler, PermissionError):
-                # Statt „Permission denied“ (Punkt 715).
-                grund = (
-                    "Ein anderes Programm hält die Datei gerade fest, etwa "
-                    "ein Virenscanner, ein Editor oder die Synchronisation "
-                    "eines Netzlaufwerks."
-                )
-            else:
-                grund = _schreibfehler_text(fehler, self.unit_pfad)
             self._meldung_zeigen(
-                f"„{self.unit_pfad.name}“ lässt sich nicht lesen: {grund}\n\n{folge}"
+                f"„{self.unit_pfad.name}“ lässt sich nicht lesen: "
+                f"{_lesefehler_text(fehler, self.unit_pfad)}\n\n{folge}"
             )
         return None
 
@@ -3296,7 +3307,7 @@ class DesignerCanvas(QObject):
                 self._meldung_zeigen(
                     f"„{self.pfm_pfad.name}“ konnte nicht gespeichert "
                     "werden: "
-                    + (grund or f"\n{fehler.strerror or fehler}")
+                    + (grund or f"{fehler.strerror or fehler}.")
                     + "\n\nDie Änderung steht im Designer, aber nicht in "
                     "der Datei. Gespeichert wird wieder, sobald die Datei "
                     "beschreibbar ist, spätestens mit Strg+S."

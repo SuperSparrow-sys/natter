@@ -1297,9 +1297,10 @@ class HauptFenster(QMainWindow):
         self._laufzeit_uhr.setInterval(_LAUFZEIT_TAKT_MS)
         self._laufzeit_uhr.timeout.connect(self._programmende_pruefen)
         self._start_zeitpunkt: float | None = None
-        #: Rückgabewert eines Laufs mit F5, dessen Endzeile noch fehlt,
-        #: und wie oft schon auf den Leser gewartet wurde (Punkt 709).
-        self._debug_ende: int | None = None
+        #: Prozess und Wert aus `exited` eines Laufs mit F5, dessen
+        #: Endzeile noch fehlt, und wie oft schon auf Leser und Prozess
+        #: gewartet wurde (Punkte 709, 718).
+        self._debug_ende: tuple[subprocess.Popen | None, int | None] | None = None
         self._debug_ende_versuche = 0
         #: Die Ladeanzeige zwischen Start und erstem Fenster
         #: (Punkt 271). Entsteht beim ersten Start.
@@ -6180,7 +6181,7 @@ class HauptFenster(QMainWindow):
             grund = schreibfehler_grund(fehler, Path(pfad))
             text = (
                 f"„{Path(pfad).name}“ konnte nicht gespeichert werden: "
-                + (grund or f"\n{fehler.strerror or fehler}")
+                + (grund or f"{fehler.strerror or fehler}.")
                 + "\n\n"
                 + (f"{folge}\n\n" if folge else "")
                 + (
@@ -9255,7 +9256,7 @@ class HauptFenster(QMainWindow):
 
         self._ausgabe_leser_beenden()
         # Eine noch offene Endzeile von F5 kommt vor diesen Lauf (Punkt 714).
-        self._offene_debug_endzeile_schreiben()
+        self._offene_debug_endzeile_schreiben(warten=1.0)
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
         lademarke = self._lademarke_fuer(self.projekt)
@@ -9342,7 +9343,7 @@ class HauptFenster(QMainWindow):
         )
         self._ausgabe_leser_beenden()
         # Eine noch offene Endzeile von F5 kommt vor diesen Lauf (Punkt 714).
-        self._offene_debug_endzeile_schreiben()
+        self._offene_debug_endzeile_schreiben(warten=1.0)
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
         lademarke = self._lademarke_fuer(projekt)
@@ -9952,7 +9953,7 @@ class HauptFenster(QMainWindow):
         auftrag.beenden()
         return lief
 
-    def programmende_melden(self, code: int, *, wo_nennen: bool = True) -> None:
+    def programmende_melden(self, code: int | None, *, wo_nennen: bool = True) -> None:
         """Exitcode und Laufzeit ins Panel „Ausgabe“ (Abschnitt 7.8).
 
         Ein Exitcode ungleich 0 heißt, dass das Programm mit einem
@@ -9972,6 +9973,11 @@ class HauptFenster(QMainWindow):
             sekunden = time.monotonic() - self._start_zeitpunkt
             dauer = f" nach {sekunden:.1f} s".replace(".", ",")
         self._start_zeitpunkt = None
+        if code is None:
+            self.ausgabe_zeile(
+                f"Programm beendet{dauer} – der Rückgabewert stand noch nicht fest."
+            )
+            return
         if code == 0:
             self.ausgabe_zeile(f"Programm beendet (Code 0){dauer}")
             return
@@ -10277,7 +10283,7 @@ class HauptFenster(QMainWindow):
         # Das Panel „Ausgabe“ wie bei Strg+F5 (Punkt 709).
         self._ausgabe_leser_beenden()
         # Eine noch offene Endzeile von F5 kommt vor diesen Lauf (Punkt 714).
-        self._offene_debug_endzeile_schreiben()
+        self._offene_debug_endzeile_schreiben(warten=1.0)
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
         self.ausgabe_zeile(
@@ -10442,16 +10448,20 @@ class HauptFenster(QMainWindow):
         cursor.movePosition(cursor.MoveOperation.Down, cursor.MoveMode.MoveAnchor, zeile - 1)
         editor.setTextCursor(cursor)
 
-    def _debugger_beendet(self, exitcode: int) -> None:
+    def _debugger_beendet(self, exitcode: int | None) -> None:
+        # Das Ende einer gestoppten oder schon ersetzten Sitzung gehört
+        # nicht zur laufenden (Punkt 716).
+        quelle = self.sender()
+        if isinstance(quelle, DebugSitzung) and quelle is not self.debug_sitzung:
+            return
         # Den Rest der Ausgabe holt die Uhr des Lesers ab, ohne dass die
         # Oberfläche auf das Ende des Rohrs wartet (Punkt 707); die
-        # Endzeile kommt danach, sobald der Leser fertig ist (Punkt 709).
-        self._debug_ende = exitcode
+        # Endzeile kommt danach, sobald der Leser fertig und der Prozess
+        # zu Ende ist (Punkte 709, 713, 718).
+        prozess = self.debug_sitzung.client.prozess if self.debug_sitzung else None
+        self._debug_ende = (prozess, exitcode)
         self._debug_ende_versuche = 0
-        self.statusBar().showMessage(
-            f"Debugger beendet, das Programm endete mit Rückgabewert {exitcode}. 0 heißt: ohne "
-            f"Fehler."
-        )
+        self.statusBar().showMessage("Debugger beendet.")
         self.debug_sitzung = None
         self._ladeanzeige_beenden()
         self._aktueller_thread_id = None
@@ -10465,27 +10475,50 @@ class HauptFenster(QMainWindow):
 
     def _debug_ende_melden(self) -> None:
         """Schreibt „Programm beendet“ nach einem Lauf mit F5, wenn der
-        Leser die Ausgabe zu Ende gelesen hat; sonst noch einmal kurz
-        danach. Ein Prozess, der das Rohr geerbt hat und weiterläuft,
-        hält die Zeile höchstens zwei Sekunden auf."""
-        code = self._debug_ende
-        if code is None or self.debug_sitzung is not None:
+        Leser die Ausgabe zu Ende gelesen hat und der Prozess zu Ende
+        ist; sonst noch einmal kurz danach. Ein Prozess, der das Rohr
+        geerbt hat und weiterläuft, hält die Zeile höchstens zwei
+        Sekunden auf, ein Programm, das nach dem Ende noch aufräumt
+        (`atexit`), höchstens eine Minute (Punkt 718)."""
+        if self._debug_ende is None or self.debug_sitzung is not None:
             return
+        prozess, _ = self._debug_ende
         leser = self._ausgabe_leser
-        if leser is not None and not leser.ist_fertig() and self._debug_ende_versuche < 20:
+        versuche = self._debug_ende_versuche
+        if (
+            leser is not None and not leser.ist_fertig() and versuche < 20
+        ) or (prozess is not None and prozess.poll() is None and versuche < 600):
             self._debug_ende_versuche += 1
             QTimer.singleShot(100, self._debug_ende_melden)
             return
         self._offene_debug_endzeile_schreiben()
 
-    def _offene_debug_endzeile_schreiben(self) -> None:
+    def _offene_debug_endzeile_schreiben(self, warten: float = 0.0) -> None:
         """Schreibt die noch offene Endzeile eines Laufs mit F5, sonst
-        nichts (Punkte 709, 714)."""
-        code, self._debug_ende = self._debug_ende, None
-        if code is None:
+        nichts (Punkte 709, 714). Der Rückgabewert kommt vom Prozess,
+        wie bei Strg+F5, sonst aus `exited`; steht keiner fest, sagt
+        die Zeile das, statt „Code 0“ zu behaupten (Punkte 713, 718).
+
+        Ein neuer Start wartet dafür höchstens `warten` Sekunden auf
+        das Ende des alten Prozesses: gleich nach dem Ende der Sitzung
+        läuft er noch eine gute halbe Sekunde (Punkt 716)."""
+        ende, self._debug_ende = self._debug_ende, None
+        if ende is None:
             return
+        prozess, code = ende
+        if prozess is not None and warten > 0:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                prozess.wait(timeout=warten)
+        if prozess is not None and prozess.poll() is not None:
+            code = prozess.returncode
         self._ausgabe_abholen()
         self.programmende_melden(code, wo_nennen=False)
+        self.statusBar().showMessage(
+            "Debugger beendet, der Rückgabewert des Programms steht nicht fest."
+            if code is None
+            else f"Debugger beendet, das Programm endete mit Rückgabewert {code}. "
+            "0 heißt: ohne Fehler."
+        )
 
     def _debugger_fehler(self, meldung: str) -> None:
         self._ladeanzeige_beenden()
@@ -10768,6 +10801,17 @@ class HauptFenster(QMainWindow):
             self.ausgabe_zeile("Programm über „Start → Stopp“ beendet")
             self._start_zeitpunkt = None
             self._debug_ende = None
+        elif self._debug_ende is not None and self._debug_ende[0] is not None and (
+            self._debug_ende[0].poll() is None
+        ):
+            # Die Sitzung ist zu Ende, das Programm räumt aber noch auf
+            # (`atexit`); der Stopp erreicht es trotzdem (Punkt 716).
+            prozessbaum_beenden(self._debug_ende[0])
+            self._ausgabe_leser_beenden()
+            self.ausgabe_zeile("Programm über „Start → Stopp“ beendet")
+            self._start_zeitpunkt = None
+            self._debug_ende = None
+            gestoppt.append("Programm")
         if self.laufender_prozess is not None and self.laufender_prozess.poll() is None:
             prozessbaum_beenden(self.laufender_prozess)
             self._laufzeit_uhr.stop()

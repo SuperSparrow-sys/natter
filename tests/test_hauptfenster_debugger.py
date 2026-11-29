@@ -483,7 +483,7 @@ def test_offene_endzeile_von_f5_kommt_vor_dem_naechsten_lauf(
         "    def form_create(self, sender):\n"
         "        QTimer.singleShot(100, self.close)\n",
     ))
-    fenster._debug_ende = 0
+    fenster._debug_ende = (None, 0)
     try:
         fenster._projekt_starten_aktion()
     finally:
@@ -491,3 +491,94 @@ def test_offene_endzeile_von_f5_kommt_vor_dem_naechsten_lauf(
     zeilen = _ausgabe_ohne_zeit(fenster)
     assert zeilen[0] == "Programm beendet (Code 0)"
     assert zeilen[1] == "Kurz gestartet (main.py)"
+
+
+_AUFRAEUMEN_UNIT = (
+    "import atexit, sys, time\n\n"
+    "from PySide6.QtCore import QTimer\n"
+    "from u_main_design import Form1Design\n\n\n"
+    "class Form1(Form1Design):\n"
+    "    def form_create(self, sender):\n"
+    "        atexit.register(time.sleep, 3)\n"
+    "        QTimer.singleShot(100, lambda: sys.exit(3))\n"
+)
+
+
+def test_f5_wartet_auf_den_rueckgabewert_eines_aufraeumenden_programms(
+    qtbot, tmp_path: Path, hauptfenster  # noqa: ANN001
+) -> None:
+    """Punkt 718: braucht das Programm nach dem Ende länger als 1 s
+    (`atexit`), meldete F5 wieder „Code 0“."""
+    fenster = hauptfenster
+    fenster.projekt_oeffnen(_fenster_projekt(tmp_path / "Lang", _AUFRAEUMEN_UNIT))
+    try:
+        fenster._projekt_mit_debugger_starten_aktion()
+        qtbot.waitUntil(lambda: fenster.debug_sitzung is None, timeout=DEBUG_ZEITGRENZE)
+        qtbot.waitUntil(
+            lambda: any(z.startswith("Programm beendet") for z in _ausgabe_ohne_zeit(fenster)),
+            timeout=15_000,
+        )
+    finally:
+        if fenster.debug_sitzung is not None:
+            fenster._debugger_stoppen_aktion()
+    assert _ausgabe_ohne_zeit(fenster)[-1].startswith("Programm beendet (Code 3) nach ")
+
+
+def test_f5_stopp_erreicht_ein_noch_aufraeumendes_programm(
+    qtbot, tmp_path: Path, hauptfenster  # noqa: ANN001
+) -> None:
+    """Punkt 716: ein Stopp kurz nach dem Ende der Sitzung schrieb zwei
+    Endzeilen. Jetzt beendet er das Programm, das noch aufräumt, und
+    schreibt genau eine."""
+    fenster = hauptfenster
+    fenster.projekt_oeffnen(_fenster_projekt(tmp_path / "Lang", _AUFRAEUMEN_UNIT))
+    try:
+        fenster._projekt_mit_debugger_starten_aktion()
+        qtbot.waitUntil(lambda: fenster.debug_sitzung is None, timeout=DEBUG_ZEITGRENZE)
+        prozess = fenster._debug_ende[0]
+        assert prozess.poll() is None
+        fenster._debugger_stoppen_aktion()
+        qtbot.wait(1500)
+    finally:
+        if fenster.debug_sitzung is not None:
+            fenster._debugger_stoppen_aktion()
+    ende = [
+        z for z in _ausgabe_ohne_zeit(fenster)
+        if z.startswith(("Programm beendet", "Programm über"))
+    ]
+    assert ende == ["Programm über „Start → Stopp“ beendet"]
+    assert prozess.poll() is not None
+
+
+def test_debug_ende_einer_alten_sitzung_wird_verworfen(
+    hauptfenster, qtbot  # noqa: ANN001
+) -> None:
+    """Punkt 716 b: kam das Ende einer gestoppten Sitzung nach einem
+    neuen Start an, vergaß Natter die neue Sitzung."""
+    from ide.debugger.debug_sitzung import DebugSitzung
+
+    fenster = hauptfenster
+    alt = DebugSitzung(fenster)
+    neu = DebugSitzung(fenster)
+    alt.beendet.connect(fenster._debugger_beendet)
+    fenster.debug_sitzung = neu
+    try:
+        alt.beendet.emit(1)
+        qtbot.wait(50)
+        assert fenster.debug_sitzung is neu
+        assert fenster._debug_ende is None
+    finally:
+        fenster.debug_sitzung = None
+
+
+def test_beendet_traegt_rueckgabewerte_ueber_2_hoch_31(qtbot) -> None:  # noqa: ANN001
+    """Punkt 717: `Signal(int)` lief bei 4294967295 (`sys.exit(-1)`
+    unter Windows) über und meldete einen Fehler in Natter."""
+    from ide.debugger.debug_sitzung import DebugSitzung
+
+    sitzung = DebugSitzung()
+    werte: list[object] = []
+    sitzung.beendet.connect(werte.append)
+    sitzung.beendet.emit(4294967295)
+    sitzung.beendet.emit(None)
+    assert werte == [4294967295, None]

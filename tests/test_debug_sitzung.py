@@ -80,7 +80,10 @@ def test_ein_lauf_vom_haltepunkt_bis_zum_ende(qtbot, tmp_path: Path) -> None:  #
 
         with qtbot.waitSignal(sitzung.beendet, timeout=DEBUG_ZEITGRENZE) as ende:
             sitzung.fortsetzen(thread_id)
-        assert ende.args[0] == 0
+        # Den Rückgabewert hat der Prozess; `exited` schickt debugpy
+        # nicht immer (Punkt 713).
+        assert ende.args[0] in (0, None)
+        assert sitzung.client.prozess.wait(timeout=10) == 0
         assert (tmp_path / "marker.txt").read_text(encoding="utf-8") == "fertig"
     finally:
         sitzung.beenden()

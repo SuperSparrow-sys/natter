@@ -631,3 +631,43 @@ def test_designer_meldet_eine_gesperrte_unit_deutsch(
 
     assert "anderes Programm" in meldungen[0]
     assert "Permission" not in meldungen[0]
+
+
+def test_umbenennen_bei_gesperrter_unit_meldet_deutsch(
+    fenster: HauptFenster, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Punkt 719: `komponente_umbenennen` las die Unit zur Probe und ließ
+    einen `PermissionError` bis in die allgemeine Fehlermeldung von
+    Natter durch. Und vor dem Systemtext stand ein Leerzeichen mit
+    Zeilenumbruch."""
+    from ide.designer import canvas as canvas_modul
+    from ide.designer.canvas import DesignerCanvas
+    from ide.project.neu import projekt_erzeugen
+
+    monkeypatch.setattr(DesignerCanvas, "_meldung_zeigen", lambda self, text: None)
+    ordner = tmp_path / "f"
+    projekt_erzeugen("gui", ordner, "F")
+    pfm = ordner / "u_main.pfm"
+    daten = json.loads(pfm.read_text(encoding="utf-8"))
+    daten.setdefault("children", []).append({
+        "type": "Button", "name": "b_ok",
+        "properties": {"left": 10, "top": 10, "width": 80, "height": 25, "caption": "OK"},
+    })
+    pfm.write_text(json.dumps(daten), encoding="utf-8")
+    formular = fenster.designer_oeffnen(pfm)
+    canvas = fenster._widget_zu_canvas[formular._qwidget]
+    knopf = canvas.formular.b_ok
+    # Mit Ereignismethode: nur dann liest das Umbenennen die Unit.
+    canvas.ereignis_handler_erzeugen(knopf, "on_click")
+
+    def gesperrt(_pfad):  # noqa: ANN001, ANN202
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(canvas_modul, "unit_lesen", gesperrt)
+    with pytest.raises(ValueError, match="anderes Programm") as fehler:
+        canvas.komponente_umbenennen(knopf, "b_weiter")
+    assert "Permission" not in str(fehler.value)
+    assert canvas.name_von(knopf) == "b_ok"
+
+    text = canvas_modul._schreibfehler_text(OSError(5, "Input/output error"), canvas.unit_pfad)
+    assert text == "Input/output error."

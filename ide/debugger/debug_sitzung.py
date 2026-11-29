@@ -15,7 +15,6 @@ Worker-Thread, ohne selbst zu sperren.
 from __future__ import annotations
 
 import queue
-import subprocess
 import threading
 from pathlib import Path
 from typing import Any
@@ -29,13 +28,14 @@ from ide.debugger.dap_client import (
 )
 
 _ABFRAGE_INTERVALL = 0.05
-_ENDE_ABWARTEN = 1.0
 
 
 class DebugSitzung(QObject):
     angehalten = Signal(dict)
     fortgesetzt = Signal()
-    beendet = Signal(int)
+    #: Rückgabewert aus `exited` oder `None`. `object` statt `int`: ein
+    #: Wert über 2^31 lief sonst über (Punkt 717).
+    beendet = Signal(object)
     fehler = Signal(str)
     aufrufstapel_bereit = Signal(list)
     bereiche_bereit = Signal(list)
@@ -63,7 +63,11 @@ class DebugSitzung(QObject):
         self._befehle: queue.Queue[tuple[str, tuple[Any, ...]]] = queue.Queue()
         self._thread: threading.Thread | None = None
         self._laeuft = False
-        self._letzter_exitcode = 0
+        #: Der Wert aus `exited`, `None` ohne dieses Ereignis. debugpy
+        #: schickt es bei `sys.exit(3)`, `os._exit(3)` und einem Fehler
+        #: beim Laden nicht; den Rückgabewert holt das Hauptfenster dann
+        #: vom Prozess (Punkte 713, 718).
+        self._letzter_exitcode: int | None = None
         #: Nach „Ausführen bis Cursor“: Datei, Zeile und ob die Zeile
         #: vorher schon einen Haltepunkt hatte. Beim nächsten Halt wird
         #: der vorübergehende Haltepunkt wieder entfernt.
@@ -245,7 +249,7 @@ class DebugSitzung(QObject):
 
         if self._laeuft and not self.client.gestoppt:
             self._laeuft = False
-            self.beendet.emit(self._rueckgabewert())
+            self.beendet.emit(self._letzter_exitcode)
 
     def _ausstehende_befehle_abarbeiten(self) -> None:
         while not self.client.gestoppt:
@@ -328,18 +332,7 @@ class DebugSitzung(QObject):
             self._letzter_exitcode = (ereignis.get("body") or {}).get("exitCode", 0)
         elif name == "terminated":
             self._laeuft = False
-            self.beendet.emit(self._rueckgabewert())
-
-    def _rueckgabewert(self) -> int:
-        """Der Rückgabewert des Programms. debugpy schickt `exited` bei
-        einem Fehler beim Laden, bei `sys.exit(3)` und `os._exit(3)`
-        nicht; `beendet` meldete dann 0 (Punkt 713). Der Prozess weiß
-        es, sobald er zu Ende ist; gewartet wird darauf höchstens eine
-        Sekunde, im Lesefaden, nicht in der Oberfläche."""
-        prozess = self.client.prozess
-        if prozess is not None:
-            try:
-                return prozess.wait(timeout=_ENDE_ABWARTEN)
-            except subprocess.TimeoutExpired:
-                pass
-        return self._letzter_exitcode
+            # Nach einem Stopp meldet die Sitzung kein Ende mehr; das
+            # Hauptfenster hat sie schon verworfen (Punkt 716).
+            if not self.client.gestoppt:
+                self.beendet.emit(self._letzter_exitcode)
