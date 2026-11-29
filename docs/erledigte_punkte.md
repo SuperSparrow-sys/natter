@@ -16869,3 +16869,130 @@ grün ist und keine Meldung aus `test_b` und `test_c2` „ \n“ enthält.
 
 **Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. Die neue Funktion `_lesefehler_text` (`ide/designer/canvas.py`) bildet den Satz für einen Lesefehler der Unit (Datei fehlt, anderes Programm hält sie fest, sonst wie beim Schreiben); `_unit_lesen_oder_melden` und das Probelesen in `komponente_umbenennen` benutzen sie, Letzteres meldet einen `OSError` jetzt als `ValueError` mit diesem Satz. `_schreibfehler_text` setzt den Systemtext ohne vorangestellten Zeilenumbruch und mit Punkt ein; ebenso die Meldung beim Speichern der `.pfm` und `datei_schreiben_gemeldet` im Hauptfenster. Nachweis der Gegenprüfung `g3_unit_lesen_715.py`: alle elf Fälle grün, keine Meldung mit „ \n“. Test: `test_umbenennen_bei_gesperrter_unit_meldet_deutsch` in `tests/test_oeffnen_und_speichern.py`. Gegenprobe: mit dem alten Stand von `ide/` landet der `PermissionError` ungefangen im Test.
 
+---
+
+## 720. F5: Ein Programm, das nach dem Ende der Sitzung noch aufräumt, gilt als beendet; ein neuer Start lässt es unerreichbar weiterlaufen (mittel) ~~(erledigt)~~
+
+**Gemeldet:** 29. November 2026, Gegenprüfung 716-719, Stand `d9d5017`.
+Lücke der Punkte 716 und 718.
+
+**Beobachtet:** Ein Programm mit Fenster registriert über `atexit` eine
+Aufräumarbeit (20 bzw. 68 s) und endet mit `sys.exit(3)`.
+a) F5 oder Strg+F5 1,5 s nach dem Ende der Sitzung: Natter wartet 1 s,
+schreibt „Programm beendet nach 6,3 s – der Rückgabewert stand noch
+nicht fest.“ und startet das neue Programm. Das alte läuft daneben
+weiter, „Start → Stopp“ beendet nur das neue („Debugger gestoppt“),
+das alte bleibt am Leben. Mit Strg+F5 gestartet, lehnt Natter in
+derselben Lage einen zweiten Start ab („… läuft bereits und wird noch
+geladen …“).
+b) Nach einer Minute schreibt Natter „Programm beendet nach 69,4 s –
+der Rückgabewert stand noch nicht fest.“; das Programm läuft weiter.
+„Start → Stopp“ meldet dann „Es läuft gerade nichts, was sich stoppen
+ließe.“ und erreicht es nicht, ein neuer Start wird angenommen.
+c) Projekt wechseln oder Natter schließen in der Aufräumzeit: keine
+Frage nach dem laufenden Programm (unter Strg+F5 kommt sie), das alte
+Programm läuft weiter, seine Endzeile erscheint Sekunden später unter
+dem neuen Projekt.
+
+**Ursache:** nachgewiesen. Den Prozess eines beendeten Laufs mit F5
+kennt nur `_debug_ende`. `_programm_laeuft`
+(`ide/shell/hauptfenster.py:9289`) sieht ihn nicht, also lehnt
+`_laeuft_schon` keinen Start ab, und `closeEvent` und
+`_laufendes_programm_klaeren` fragen nicht. Ein neuer Start ruft
+`_offene_debug_endzeile_schreiben(warten=1.0)` (Zeilen 9259, 9346,
+10286), das `_debug_ende` nach höchstens 1 s verwirft, ohne den Prozess
+zu beenden (Zeile 10496). `_debug_ende_melden` (Zeile 10490) gibt nach
+600 Versuchen auf und verwirft `_debug_ende` ebenso; danach findet der
+Zweig für ein aufräumendes Programm in `_debugger_stoppen_aktion`
+(Zeile 10804) nichts mehr, und `kindprozesse_beenden` (Zeile 7551)
+kennt den Prozess nie. Nachweis:
+`build\auswertung\gegenpruefung_d9d5017\n1_f5_ablauf.py`
+(`test_c_aufraeumen_ueber_60_s`, `test_d_neustart_waehrend_des_aufraeumens`,
+Vergleich `test_d2_strg_f5_mit_aufraeumen_vergleich`) und
+`n3_wartezeit_umfeld.py` (`test_i_projektwechsel_waehrend_des_aufraeumens`);
+Ausgaben in `n1_n2_ergebnis.txt` und `n3_ergebnis.txt`.
+
+**Zu tun:** Den Prozess eines Laufs mit F5 so lange wie ein laufendes
+Programm behandeln, wie er lebt, unabhängig davon, ob die Endzeile
+schon steht: Start ablehnen wie bei Strg+F5, „Stopp“ und
+`kindprozesse_beenden` erreichen ihn, Frage beim Schließen und beim
+Projektwechsel. Erledigt, wenn `test_c` und `test_d` grün sind und
+F5 in der Lage von `test_d2` denselben Bescheid gibt wie Strg+F5.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. Läuft der Prozess eines Laufs mit F5 nach dem Ende der Sitzung noch (debugpy endet eine gute halbe Sekunde vor dem Programm, `atexit` räumt auf), übergibt `_debugger_beendet` (`ide/shell/hauptfenster.py`) ihn an `laufender_prozess`, mit dem neuen Merker `_lauf_mit_debugger`. Er gilt damit wie unter Strg+F5 als laufend: `_laeuft_schon` lehnt einen neuen Start ab, „Start → Stopp“, `kindprozesse_beenden`, das Schließen und der Projektwechsel erreichen ihn, und `_programmende_pruefen` schreibt die Endzeile mit seinem Rückgabewert, ohne Zeitgrenze (die Minute aus Punkt 718 entfällt). Der eigene Stopp-Zweig aus Punkt 716 ist damit überflüssig und entfernt. Nachweise der Gegenprüfung (`build/auswertung/gegenpruefung_d9d5017/`): `test_d` grün, F5 lehnt in der Lage von `test_d2` den zweiten Start ab wie Strg+F5, `test_i` fragt beim Projektwechsel und beendet das alte Programm. `test_c` scheitert nur an seiner Erwartung „stand noch nicht fest“: das Programm meldet nach 69 s Aufräumen Code 3. `test_a` wartet auf das entfallene offene `_debug_ende`; die angepasste Kopie `build/auswertung/behebung_720ff/n1_f5_ablauf.py` ist grün (Code 0, 3, 3, „aufgeräumt“ vor der Endzeile). Grenze: ein Start in der guten halben Sekunde, in der ein F5-Programm nach dem Schließen seines Fensters noch endet, wird jetzt mit „… läuft bereits“ abgelehnt. Test: `test_f5_stopp_erreicht_ein_noch_aufraeumendes_programm` in `tests/test_hauptfenster_debugger.py` (Start abgelehnt, Stopp beendet, genau eine Zeile). Gegenprobe: mit dem alten Stand von `ide/` scheitert der Test.
+
+
+---
+
+## 721. Neustart gleich nach einem Lauf mit F5 hält die Oberfläche bis 2,2 s an, oft für eine Endzeile, die gleich wieder gelöscht wird (gering) ~~(erledigt)~~
+
+**Gemeldet:** 29. November 2026, Gegenprüfung 716-719, Stand `d9d5017`.
+Nebenwirkung von Punkt 716.
+
+**Beobachtet:** F5 oder Strg+F5 direkt nach dem Ende eines Laufs mit F5
+hält die Ereignisschleife an: 0,54 bis 0,83 s nach einem Programm, das
+sich selbst schließt, 2,11 bis 2,17 s nach einem Programm mit 3 s
+`atexit`. Die Behebung von 716 nennt „höchstens 1 s“. Mit der
+Voreinstellung „Ausgabe vor dem Start leeren“ (an) steht danach nur
+„G mit Debugger gestartet (main.py)“ im Panel: die Endzeile, für die
+gewartet wurde, ist sofort wieder gelöscht, die Statuszeile
+überschrieben. Ohne Leeren fehlt in der Endzeile des alten Laufs die
+Ausgabe aus seiner Aufräumzeit („aufgeräumt“ erscheint nur beim zweiten
+Lauf, der nicht unterbrochen wird).
+
+**Ursache:** nachgewiesen. Jeder Startweg ruft zuerst
+`_ausgabe_leser_beenden` (wartet bis 1 s, solange der alte Prozess das
+Rohr offen hält, und hängt den Leser danach ab), dann
+`_offene_debug_endzeile_schreiben(warten=1.0)` (noch einmal bis 1 s)
+und erst danach `ausgabe_vor_start_leeren` (`ide/shell/hauptfenster.py`,
+Zeilen 9259, 9346, 10286, Wartezeit Zeile 10511). Nachweis:
+`build\auswertung\gegenpruefung_d9d5017\n1_f5_ablauf.py`
+(`test_g_neustart_pause`) und `n3_wartezeit_umfeld.py`
+(`test_g2_neustart_mit_leeren`).
+
+**Zu tun:** Nur warten, wenn die Endzeile stehen bleibt, und Leser und
+Prozess zusammen höchstens die genannte Sekunde abwarten; die Ausgabe
+bis zum Ende der Wartezeit noch übernehmen. Erledigt, wenn
+`test_g2` unter 0,2 s bleibt und `test_g` nirgends über 1,1 s liegt.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. Ein Start wartet nicht mehr auf den alten Prozess: `_offene_debug_endzeile_schreiben` hat den Parameter `warten` verloren, und ein noch lebender Prozess ist seit Punkt 720 `laufender_prozess`, sodass der Start abgelehnt wird statt zu warten. Offen bleibt nur die Endzeile eines schon beendeten Prozesses, auf dessen Leser die Startwege wie bisher über `_ausgabe_leser_beenden` höchstens 1 s warten. Nachweise der Gegenprüfung: `test_g2` und `test_g` messen für den Startaufruf 0,00 s und als längste Pause der Ereignisschleife 0,02 s. Kein eigener Test: das Kriterium ist eine Zeitmessung, die der Nachweis abdeckt.
+
+
+---
+
+## 722. Lese- und Schreibfehler ohne deutschen Satz zeigen weiter den englischen Text der C-Bibliothek (gering) ~~(erledigt)~~
+
+**Gemeldet:** 29. November 2026, Gegenprüfung 716-719, Stand `d9d5017`.
+Rest von Punkt 719 b.
+
+**Beobachtet:** Seit 719 steht der Systemtext in derselben Zeile, aber
+weiter englisch: „„u_main.py“ lässt sich nicht lesen: Input/output
+error.“, ebenso „Invalid argument.“ und „Too many open files.“; beim
+Speichern aus dem Editor „„a.py“ konnte nicht gespeichert werden:
+Input/output error.“. Fehler aus Windows-Aufrufen tragen dagegen
+deutschen Text ohne Punkt am Ende („Das System kann den angegebenen
+Pfad nicht finden“); der doppelte Punkt aus dem Nachweis zu 719
+(„Unerwarteter Netzwerkfehler..“) entsteht nur mit dem dort von Hand
+gebauten Fehler.
+
+**Ursache:** nachgewiesen. `_schreibfehler_text`
+(`ide/designer/canvas.py:175`), über `_lesefehler_text` (Zeile 193) auch
+für Lesefehler, und der Rückfall in `datei_schreiben_gemeldet`
+(`ide/shell/hauptfenster.py:6184`) setzen `fehler.strerror` ein. Fehler
+aus `open()` und `read()` bekommen ihn unter Windows von der
+C-Bibliothek, englisch (`open()` auf einen fehlenden Ordner: „No such
+file or directory“). Nachweis:
+`build\auswertung\gegenpruefung_88a5cb3\g3_unit_lesen_715.py`
+(`test_b_andere_fehlerarten`, Ausgabe in
+`build\auswertung\gegenpruefung_d9d5017\alte_nachweise_g234.log`) und
+`build\auswertung\gegenpruefung_d9d5017\n2_meldungen_719.py`
+(`test_c_datei_schreiben_gemeldet`, `test_d_strerror_aus_windows`).
+
+**Zu tun:** Für die häufigen `errno`-Werte (EIO, EINVAL, EMFILE, EACCES
+ohne `winerror`) einen deutschen Satz bilden, sonst einen allgemeinen
+deutschen Satz ohne Systemtext. Erledigt, wenn keine Meldung aus
+`test_b` und `test_c` ein Wort aus `ENGLISCH` in `g3_unit_lesen_715.py`
+enthält.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. Die neue Funktion `systemfehler_text` (`ide/atomar.py`) bildet für Fehler ohne Satz aus `schreibfehler_grund` einen deutschen Satz: den Text aus Windows, wenn der Fehler `winerror` trägt, sonst eigene Sätze für EIO, EINVAL, EMFILE und EACCES und für alles Übrige „Der Zugriff auf die Datei ist gescheitert.“ Sie steht in `_schreibfehler_text` und damit in `_lesefehler_text` (`ide/designer/canvas.py`), beim Speichern der `.pfm`, in `datei_schreiben_gemeldet` (`ide/shell/hauptfenster.py`) und in `speicherfehler_text` (`ide/diagramm/fenster.py`). Nachweise: `g3_unit_lesen_715.py` ohne ein Wort aus `ENGLISCH`, `n2_meldungen_719.py` (`test_c`) deutsch. Test: `test_systemfehler_text_ersetzt_den_englischen_text` (fünf Fälle) und `test_systemfehler_text_behaelt_den_deutschen_text_von_windows` in `tests/test_oeffnen_und_speichern.py`. Gegenprobe: mit dem alten Stand von `ide/` gibt es `systemfehler_text` nicht, die Tests scheitern; die Meldung lautete „Input/output error.“
+

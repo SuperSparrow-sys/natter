@@ -51,7 +51,7 @@ from PySide6.QtWidgets import (
 
 from ide import dateistand
 from ide.assets import symbol
-from ide.atomar import schreibfehler_grund
+from ide.atomar import schreibfehler_grund, systemfehler_text
 from ide.deutsch import mehrzahl
 from ide.diagramm import fenstergroesse
 from ide.diagramm.bloecke import alle_bloecke
@@ -292,7 +292,7 @@ def _ansicht_einstellungen() -> QSettings:
 def speicherfehler_text(pfad: Path, fehler: OSError) -> str:
     """Der Text der Meldung, wenn sich ein Diagramm nicht speichern
     lässt: deutsch statt „No such file or directory“ (Punkt 706)."""
-    grund = schreibfehler_grund(fehler, pfad) or f"{fehler.strerror or fehler}."
+    grund = schreibfehler_grund(fehler, pfad) or systemfehler_text(fehler)
     return (
         f"{pfad.name} lässt sich nicht speichern: {grund}\n\n"
         "Die Änderungen stehen weiter im Fenster. Mit „Speichern "

@@ -70,6 +70,7 @@ from ide.atomar import (
     atomar_schreiben,
     ordner_beschreibbar,
     schreibfehler_grund,
+    systemfehler_text,
 )
 from ide.codegen.design import PfmBeschaedigt, design_code_erzeugen, pfm_pruefen
 from ide.database import DatenbankPanel
@@ -1302,6 +1303,9 @@ class HauptFenster(QMainWindow):
         #: gewartet wurde (Punkte 709, 718).
         self._debug_ende: tuple[subprocess.Popen | None, int | None] | None = None
         self._debug_ende_versuche = 0
+        #: Ob `laufender_prozess` ein Lauf mit F5 ist, dessen Sitzung
+        #: schon zu Ende ist (Punkt 720).
+        self._lauf_mit_debugger = False
         #: Die Ladeanzeige zwischen Start und erstem Fenster
         #: (Punkt 271). Entsteht beim ersten Start.
         self._lade_anzeige: QWidget | None = None
@@ -6181,7 +6185,7 @@ class HauptFenster(QMainWindow):
             grund = schreibfehler_grund(fehler, Path(pfad))
             text = (
                 f"„{Path(pfad).name}“ konnte nicht gespeichert werden: "
-                + (grund or f"{fehler.strerror or fehler}.")
+                + (grund or systemfehler_text(fehler))
                 + "\n\n"
                 + (f"{folge}\n\n" if folge else "")
                 + (
@@ -9256,7 +9260,7 @@ class HauptFenster(QMainWindow):
 
         self._ausgabe_leser_beenden()
         # Eine noch offene Endzeile von F5 kommt vor diesen Lauf (Punkt 714).
-        self._offene_debug_endzeile_schreiben(warten=1.0)
+        self._offene_debug_endzeile_schreiben()
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
         lademarke = self._lademarke_fuer(self.projekt)
@@ -9264,6 +9268,7 @@ class HauptFenster(QMainWindow):
         self._endmarke = endmarke_zu(lademarke)
         # Was vom vorigen Lauf noch übrig ist, endet jetzt.
         self._programm_auftrag_beenden()
+        self._lauf_mit_debugger = False
         self.laufender_prozess = projekt_starten(self.projekt, lademarke=lademarke)
         self._programm_auftrag = auftrag_von(self.laufender_prozess)
         self._ausgabe_leser_starten()
@@ -9343,13 +9348,14 @@ class HauptFenster(QMainWindow):
         )
         self._ausgabe_leser_beenden()
         # Eine noch offene Endzeile von F5 kommt vor diesen Lauf (Punkt 714).
-        self._offene_debug_endzeile_schreiben(warten=1.0)
+        self._offene_debug_endzeile_schreiben()
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
         lademarke = self._lademarke_fuer(projekt)
         self._endmarke_entfernen()
         self._endmarke = endmarke_zu(lademarke)
         self._programm_auftrag_beenden()
+        self._lauf_mit_debugger = False
         self.laufender_prozess = projekt_starten(projekt, lademarke=lademarke)
         self._programm_auftrag = auftrag_von(self.laufender_prozess)
         self._start_zeitpunkt = time.monotonic()
@@ -9932,7 +9938,13 @@ class HauptFenster(QMainWindow):
             self._wartendes_fenster_melden()
             return
         self._laufzeit_uhr.stop()
-        self.programmende_melden(code)
+        mit_debugger, self._lauf_mit_debugger = self._lauf_mit_debugger, False
+        self.programmende_melden(code, wo_nennen=not mit_debugger)
+        if mit_debugger:
+            self.statusBar().showMessage(
+                f"Debugger beendet, das Programm endete mit Rückgabewert {code}. "
+                "0 heißt: ohne Fehler."
+            )
         self.laufender_prozess = None
 
     def _wartendes_fenster_melden(self) -> None:
@@ -10283,7 +10295,7 @@ class HauptFenster(QMainWindow):
         # Das Panel „Ausgabe“ wie bei Strg+F5 (Punkt 709).
         self._ausgabe_leser_beenden()
         # Eine noch offene Endzeile von F5 kommt vor diesen Lauf (Punkt 714).
-        self._offene_debug_endzeile_schreiben(warten=1.0)
+        self._offene_debug_endzeile_schreiben()
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
         self.ausgabe_zeile(
@@ -10459,10 +10471,22 @@ class HauptFenster(QMainWindow):
         # Endzeile kommt danach, sobald der Leser fertig und der Prozess
         # zu Ende ist (Punkte 709, 713, 718).
         prozess = self.debug_sitzung.client.prozess if self.debug_sitzung else None
-        self._debug_ende = (prozess, exitcode)
         self._debug_ende_versuche = 0
         self.statusBar().showMessage("Debugger beendet.")
         self.debug_sitzung = None
+        if prozess is not None and prozess.poll() is None and self.laufender_prozess is None:
+            # Das Programm läuft nach dem Ende der Sitzung noch (debugpy
+            # endet eine gute halbe Sekunde vorher, `atexit` räumt auf).
+            # Es gilt jetzt wie unter Strg+F5 als laufend: ein neuer
+            # Start wartet, „Stopp“, Schließen und Projektwechsel
+            # erreichen es, die Endzeile schreibt `_programmende_pruefen`
+            # mit seinem Rückgabewert (Punkte 720, 721).
+            self._debug_ende = None
+            self._lauf_mit_debugger = True
+            self.laufender_prozess = prozess
+            self._laufzeit_uhr.start()
+        else:
+            self._debug_ende = (prozess, exitcode)
         self._ladeanzeige_beenden()
         self._aktueller_thread_id = None
         self._faden_id = None
@@ -10474,41 +10498,30 @@ class HauptFenster(QMainWindow):
         self._debug_ende_melden()
 
     def _debug_ende_melden(self) -> None:
-        """Schreibt „Programm beendet“ nach einem Lauf mit F5, wenn der
-        Leser die Ausgabe zu Ende gelesen hat und der Prozess zu Ende
-        ist; sonst noch einmal kurz danach. Ein Prozess, der das Rohr
-        geerbt hat und weiterläuft, hält die Zeile höchstens zwei
-        Sekunden auf, ein Programm, das nach dem Ende noch aufräumt
-        (`atexit`), höchstens eine Minute (Punkt 718)."""
+        """Schreibt „Programm beendet“ nach einem Lauf mit F5, dessen
+        Prozess schon zu Ende ist, sobald der Leser die Ausgabe zu Ende
+        gelesen hat; sonst noch einmal kurz danach. Ein Prozess, der das
+        Rohr geerbt hat und weiterläuft, hält die Zeile höchstens zwei
+        Sekunden auf. Einen noch laufenden Prozess hat
+        `_debugger_beendet` an `_programmende_pruefen` übergeben."""
         if self._debug_ende is None or self.debug_sitzung is not None:
             return
-        prozess, _ = self._debug_ende
         leser = self._ausgabe_leser
-        versuche = self._debug_ende_versuche
-        if (
-            leser is not None and not leser.ist_fertig() and versuche < 20
-        ) or (prozess is not None and prozess.poll() is None and versuche < 600):
+        if leser is not None and not leser.ist_fertig() and self._debug_ende_versuche < 20:
             self._debug_ende_versuche += 1
             QTimer.singleShot(100, self._debug_ende_melden)
             return
         self._offene_debug_endzeile_schreiben()
 
-    def _offene_debug_endzeile_schreiben(self, warten: float = 0.0) -> None:
+    def _offene_debug_endzeile_schreiben(self) -> None:
         """Schreibt die noch offene Endzeile eines Laufs mit F5, sonst
         nichts (Punkte 709, 714). Der Rückgabewert kommt vom Prozess,
         wie bei Strg+F5, sonst aus `exited`; steht keiner fest, sagt
-        die Zeile das, statt „Code 0“ zu behaupten (Punkte 713, 718).
-
-        Ein neuer Start wartet dafür höchstens `warten` Sekunden auf
-        das Ende des alten Prozesses: gleich nach dem Ende der Sitzung
-        läuft er noch eine gute halbe Sekunde (Punkt 716)."""
+        die Zeile das, statt „Code 0“ zu behaupten (Punkte 713, 718)."""
         ende, self._debug_ende = self._debug_ende, None
         if ende is None:
             return
         prozess, code = ende
-        if prozess is not None and warten > 0:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                prozess.wait(timeout=warten)
         if prozess is not None and prozess.poll() is not None:
             code = prozess.returncode
         self._ausgabe_abholen()
@@ -10801,17 +10814,6 @@ class HauptFenster(QMainWindow):
             self.ausgabe_zeile("Programm über „Start → Stopp“ beendet")
             self._start_zeitpunkt = None
             self._debug_ende = None
-        elif self._debug_ende is not None and self._debug_ende[0] is not None and (
-            self._debug_ende[0].poll() is None
-        ):
-            # Die Sitzung ist zu Ende, das Programm räumt aber noch auf
-            # (`atexit`); der Stopp erreicht es trotzdem (Punkt 716).
-            prozessbaum_beenden(self._debug_ende[0])
-            self._ausgabe_leser_beenden()
-            self.ausgabe_zeile("Programm über „Start → Stopp“ beendet")
-            self._start_zeitpunkt = None
-            self._debug_ende = None
-            gestoppt.append("Programm")
         if self.laufender_prozess is not None and self.laufender_prozess.poll() is None:
             prozessbaum_beenden(self.laufender_prozess)
             self._laufzeit_uhr.stop()

@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
 )
 
 from ide import dateistand
-from ide.atomar import atomar_schreiben, schreibfehler_grund
+from ide.atomar import atomar_schreiben, schreibfehler_grund, systemfehler_text
 from ide.codegen.design import (
     PfmBeschaedigt,
     design_datei_erzeugen,
@@ -173,10 +173,10 @@ SCHREIB_VERZOEGERUNG_MS = 400
 
 
 def _schreibfehler_text(fehler: OSError, pfad: Path) -> str:
-    """Der deutsche Satz aus `schreibfehler_grund`, sonst der Text des
-    Systems ohne Fehlernummer und Zwischendatei (Punkte 675, 706), in
-    derselben Zeile wie der Satz davor (Punkt 719)."""
-    return schreibfehler_grund(fehler, pfad) or f"{fehler.strerror or fehler}."
+    """Der deutsche Satz aus `schreibfehler_grund`, sonst der aus
+    `systemfehler_text`, ohne Fehlernummer und Zwischendatei (Punkte 675,
+    706, 722), in derselben Zeile wie der Satz davor (Punkt 719)."""
+    return schreibfehler_grund(fehler, pfad) or systemfehler_text(fehler)
 
 
 def _lesefehler_text(fehler: OSError, pfad: Path) -> str:
@@ -3307,7 +3307,7 @@ class DesignerCanvas(QObject):
                 self._meldung_zeigen(
                     f"„{self.pfm_pfad.name}“ konnte nicht gespeichert "
                     "werden: "
-                    + (grund or f"{fehler.strerror or fehler}.")
+                    + (grund or systemfehler_text(fehler))
                     + "\n\nDie Änderung steht im Designer, aber nicht in "
                     "der Datei. Gespeichert wird wieder, sobald die Datei "
                     "beschreibbar ist, spätestens mit Strg+S."

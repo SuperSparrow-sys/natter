@@ -100,6 +100,42 @@ def schreibfehler_grund(fehler: OSError, pfad: Path | str) -> str | None:
     return None
 
 
+#: Deutsche Sätze für Fehler, deren Text unter Windows aus der
+#: C-Bibliothek kommt und englisch ist (Punkt 722).
+_C_FEHLER = {
+    errno.EIO: (
+        "Beim Zugriff auf den Datenträger ist ein Fehler aufgetreten, "
+        "etwa an einem defekten USB-Stick oder einer gestörten Verbindung "
+        "zum Netzlaufwerk."
+    ),
+    errno.EINVAL: (
+        "Windows hat den Zugriff abgelehnt, oft weil die Verbindung zum "
+        "Netzlaufwerk abgerissen ist."
+    ),
+    errno.EMFILE: (
+        "Es sind zu viele Dateien gleichzeitig geöffnet; ein Neustart von "
+        "Natter behebt das."
+    ),
+    errno.EACCES: (
+        "Der Zugriff wurde verweigert. Vielleicht ist die Datei "
+        "schreibgeschützt oder in einem anderen Programm geöffnet."
+    ),
+}
+
+
+def systemfehler_text(fehler: OSError) -> str:
+    """Ein deutscher Satz zu einem Datei-Fehler, für den
+    `schreibfehler_grund` keinen hat. Ein Fehler aus Windows bringt
+    seinen Text deutsch mit; der aus der C-Bibliothek („Input/output
+    error“) ist englisch und wird ersetzt (Punkt 722)."""
+    text = (fehler.strerror or "").strip().rstrip(".")
+    if getattr(fehler, "winerror", None) and text:
+        return f"{text}."
+    return _C_FEHLER.get(
+        fehler.errno, "Der Zugriff auf die Datei ist gescheitert."
+    )
+
+
 def ordner_beschreibbar(ordner: Path | str) -> bool:
     """Ob sich in `ordner` eine Datei anlegen und wieder löschen lässt.
 

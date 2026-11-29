@@ -670,4 +670,33 @@ def test_umbenennen_bei_gesperrter_unit_meldet_deutsch(
     assert canvas.name_von(knopf) == "b_ok"
 
     text = canvas_modul._schreibfehler_text(OSError(5, "Input/output error"), canvas.unit_pfad)
-    assert text == "Input/output error."
+    assert text.startswith("Beim Zugriff auf den Datenträger")
+
+
+@pytest.mark.parametrize(
+    ("nummer", "englisch", "erwartet"),
+    [
+        (5, "Input/output error", "Beim Zugriff auf den Datenträger"),
+        (22, "Invalid argument", "Windows hat den Zugriff abgelehnt"),
+        (24, "Too many open files", "zu viele Dateien"),
+        (13, "Permission denied", "Der Zugriff wurde verweigert"),
+        (1, "Operation not permitted", "Der Zugriff auf die Datei ist gescheitert."),
+    ],
+)
+def test_systemfehler_text_ersetzt_den_englischen_text(
+    nummer: int, englisch: str, erwartet: str
+) -> None:
+    """Punkt 722: Fehler aus `open()` und `read()` tragen unter Windows
+    den englischen Text der C-Bibliothek."""
+    from ide.atomar import systemfehler_text
+
+    text = systemfehler_text(OSError(nummer, englisch))
+    assert erwartet in text
+    assert englisch not in text
+
+
+def test_systemfehler_text_behaelt_den_deutschen_text_von_windows() -> None:
+    from ide.atomar import systemfehler_text
+
+    fehler = OSError(22, "Unerwarteter Netzwerkfehler.", None, 59)
+    assert systemfehler_text(fehler) == "Unerwarteter Netzwerkfehler."

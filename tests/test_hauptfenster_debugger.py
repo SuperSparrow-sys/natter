@@ -528,15 +528,20 @@ def test_f5_stopp_erreicht_ein_noch_aufraeumendes_programm(
     qtbot, tmp_path: Path, hauptfenster  # noqa: ANN001
 ) -> None:
     """Punkt 716: ein Stopp kurz nach dem Ende der Sitzung schrieb zwei
-    Endzeilen. Jetzt beendet er das Programm, das noch aufräumt, und
-    schreibt genau eine."""
+    Endzeilen. Punkt 720: ein neuer Start ließ das noch aufräumende
+    Programm unerreichbar weiterlaufen. Jetzt gilt es wie unter Strg+F5
+    als laufend: der Start wartet, der Stopp beendet es und schreibt
+    genau eine Zeile."""
     fenster = hauptfenster
     fenster.projekt_oeffnen(_fenster_projekt(tmp_path / "Lang", _AUFRAEUMEN_UNIT))
     try:
         fenster._projekt_mit_debugger_starten_aktion()
         qtbot.waitUntil(lambda: fenster.debug_sitzung is None, timeout=DEBUG_ZEITGRENZE)
-        prozess = fenster._debug_ende[0]
-        assert prozess.poll() is None
+        prozess = fenster.laufender_prozess
+        assert prozess is not None and prozess.poll() is None
+        fenster._projekt_mit_debugger_starten_aktion()
+        assert fenster.debug_sitzung is None
+        assert "läuft bereits" in fenster.statusBar().currentMessage()
         fenster._debugger_stoppen_aktion()
         qtbot.wait(1500)
     finally:
