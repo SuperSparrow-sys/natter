@@ -16434,3 +16434,165 @@ oder den Hinweis findet.
 
 **Behoben (29. November 2026, nach 0.4.4).** Ursache geklärt: die Zeilen fehlten schon bei debugpy. Auch ein Nachlauf, der nach `terminated` noch bis zu 5 s auf Ereignisse `output` wartete, brachte keine weitere Zeile; debugpy schickt den Rest beim Programmende nicht mehr. Ein Programm mit Fenster schreibt unter F5 deshalb jetzt in ein Rohr wie bei Strg+F5 (`debugpy_aufruf` in `ide/debugger/dap_client.py`: `stdout` als Rohr, `stderr` dazu, UTF-8, ungepuffert, damit die Ausgabe auch an einem Haltepunkt schon dasteht, und `PYDEVD_DISABLE_FILE_VALIDATION`, sonst stünde die englische Warnung von debugpy zu „frozen modules“ im Panel). `attach` schickt `redirectOutput` immer als `false`. `DebugSitzung` meldet den Prozess mit dem neuen Signal `programm_gestartet`; das Hauptfenster hängt daran denselben `AusgabeLeser` wie bei Strg+F5 (`_ausgabe_leser_starten` nimmt dafür den Prozess entgegen). Das Signal `ausgabe` und `_ausgabe_verarbeiten` sind entfallen, mit ihnen `test_ausgabe_kommt_in_ganzen_zeilen`. Messung mit einer Kopie des Nachweises (`build/auswertung/behebung_702ff/n5_printflut_unter_f5.py`): unter F5 kommen bei 50, 2.000 und 20.000 Zeilen alle bis zur letzten an, bei 20.000 wie bei Strg+F5 die letzten 5.000 mit dem Hinweis auf die weggefallenen; die Oberfläche stand höchstens 0,12 s still. Test: `test_f5_bringt_auch_viele_zeilen_von_print_vollstaendig` in `tests/test_hauptfenster_debugger.py` („Zeile 19999“ im Panel, keine Warnung von debugpy); der Test zu Punkt 686 bleibt grün. Gegenprobe: mit dem alten Stand von `ide/` endet die Ausgabe bei rund „Zeile 5200“.
 
+---
+
+## 708. Strg+F5: `print()` eines Programms mit Fenster erscheint erst am Programmende, die Fehlermeldung steht vor früheren Zeilen (mittel) ~~(erledigt)~~
+
+**Gemeldet:** 29. November 2026, Gegenprüfung 702-707, Stand `fd59a61`.
+Nebenbefund zu Punkt 707.
+
+**Beobachtet:** Ein Programm mit Fenster schreibt in `form_create`
+`print("Start")` und `print("vor dem Fehler")`, 0,3 s später scheitert
+ein Faden an `1 / 0`, nach 4 s schließt das Fenster. Mit Strg+F5 steht
+„Start“ erst nach 4,4 s im Panel, also am Programmende, und darüber
+steht schon „Laufzeitfehler: Division durch 0 (ZeroDivisionError)“:
+die Reihenfolge im Panel ist Fehler, „Start“, „vor dem Fehler“. Ein
+Programm, das im Takt einer Uhr „Tick 1“, „Tick 2“ … schreibt, zeigt
+unter Strg+F5 nichts, bis rund 800 Zeilen beisammen sind (gut 8 s).
+Wer mit `print()` nachsehen will, was das eigene Programm gerade tut,
+sieht so lange nichts und hält die Zeilen für verloren. Mit F5 kommt
+seit Punkt 707 alles sofort und in der richtigen Reihenfolge an.
+
+**Ursache:** nachgewiesen. `projekt_starten`
+(`ide/run/starter.py:104`, Umgebung in Zeile 167) startet ein Programm
+mit Fenster mit `umgebung_mit_utf8()`, ohne `PYTHONUNBUFFERED`. Python
+puffert `stdout` in ein Rohr blockweise, `stderr` nicht.
+`debugpy_aufruf` (`ide/debugger/dap_client.py:309`) setzt die Variable
+seit Punkt 707. Nachweis:
+`build\auswertung\gegenpruefung_fd59a61\g7_strg_f5_gepuffert.py`,
+`test_a_wann_kommt_die_ausgabe`.
+
+**Zu tun:** Auch unter Strg+F5 ungepuffert schreiben lassen und dabei
+mit 20.000 Zeilen (`build\auswertung\behebung_702ff\n5_printflut_unter_f5.py`)
+prüfen, dass die Oberfläche nicht länger stillsteht als bisher.
+Erledigt, wenn der Nachweis „Start“ unter Strg+F5 nach weniger als 2 s
+findet und die Reihenfolge „Start“, „vor dem Fehler“, Fehler lautet.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. `umgebung_mit_utf8` (`ide/run/interpreter.py`) setzt jetzt auch `PYTHONUNBUFFERED`; sie gilt für Strg+F5 (`projekt_starten`) und für F5 (`debugpy_aufruf`, das die Variable seit Punkt 707 selbst gesetzt hatte und sie jetzt von dort bekommt). Messung mit `build/auswertung/behebung_702ff/n5_printflut_unter_f5.py`: unter Strg+F5 stand die Oberfläche bei 20.000 Zeilen höchstens 0,10 s still (vorher 0,08 bis 0,12 s), alle Zeilen bis „Zeile 19999“ kamen an. Der Nachweis `g7_strg_f5_gepuffert.py` der Gegenprüfung findet „Start“ unter Strg+F5 nach 0,4 s und die Reihenfolge „Start“, „vor dem Fehler“, Fehler. Test: `test_strg_f5_zeigt_print_schon_waehrend_des_laufs` in `tests/test_hauptfenster_debugger.py` („Start“ im Panel, während das Programm noch läuft). Gegenprobe: mit dem alten Stand von `ide/` erscheint „Start“ erst am Programmende, der Test scheitert.
+
+
+---
+
+## 709. F5 leert das Panel „Ausgabe“ nicht und schreibt weder Start- noch Endzeile (gering) ~~(erledigt)~~
+
+**Gemeldet:** 29. November 2026, Gegenprüfung 702-707, Stand `fd59a61`.
+Verweis auf Punkte 686 und 707.
+
+**Beobachtet:** „Ausgabe vor dem Start leeren“ ist eingeschaltet (die
+Voreinstellung). Ein Programm mit Fenster mit Strg+F5: im Panel
+„Kurz gestartet (main.py)“, „Lauf“, „Programm beendet (Code 0) nach
+0,5 s“. Danach F5: die drei Zeilen bleiben stehen, darunter kommt
+„Lauf“ ohne Zeile, die den neuen Lauf ankündigt oder beendet. Nach
+mehreren F5-Läufen steht die Ausgabe aller Läufe ohne Trennung
+untereinander. Seit Punkt 707 liest F5 die Ausgabe auf demselben Weg
+wie Strg+F5; das Panel verhält sich trotzdem verschieden.
+
+**Ursache:** nachgewiesen. `_mit_debugger_starten`
+(`ide/shell/hauptfenster.py:10230`) fragt
+`ausgabe_vor_start_leeren` nicht ab, wie es Strg+F5 in Zeile 9249
+tut, und schreibt keine Startzeile; `_debugger_beendet` (Zeile 10403)
+meldet das Ende nur in der Statuszeile, nicht über
+`programmende_melden` (Zeile 9935). Nachweis:
+`build\auswertung\gegenpruefung_fd59a61\g7_strg_f5_gepuffert.py`,
+`test_b_f5_leert_nicht`.
+
+**Zu tun:** Unter F5 wie unter Strg+F5 vor dem Start leeren, wenn
+eingestellt, und Start und Ende im Panel nennen. Erledigt, wenn der
+Nachweis nach dem F5-Lauf nur dessen Zeilen samt Start- und Endzeile
+findet.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. `_mit_debugger_starten` (`ide/shell/hauptfenster.py`) leert das Panel „Ausgabe“ wie Strg+F5, wenn „Ausgabe vor dem Start leeren“ eingeschaltet ist, und schreibt „… mit Debugger gestartet (main.py)“. Nach `beendet` wartet die neue Methode `_debug_ende_melden` höchstens 2 s, bis der Leser das Rohr zu Ende gelesen hat, und schreibt dann über `programmende_melden` „Programm beendet (Code …) nach … s“; mit dem neuen Schalter `wo_nennen=False` ohne den Satz, wo die Fehlermeldung steht, denn unter F5 zeigt sie der Debugger. Jeder neue Start verwirft eine noch offene Endzeile. Test: `test_f5_leert_das_panel_und_nennt_start_und_ende` in `tests/test_hauptfenster_debugger.py` (nach Strg+F5 und F5 nur Startzeile, „Lauf“ und Endzeile). Gegenprobe: mit dem alten Stand von `ide/` bleibt die Ausgabe des Strg+F5-Laufs stehen, der Test scheitert.
+
+
+---
+
+## 710. Designer: Unit lässt sich beim Anlegen einer Methode nicht lesen, Meldung mit „[Errno 2] No such file or directory“ (gering) ~~(erledigt)~~
+
+**Gemeldet:** 29. November 2026, Gegenprüfung 702-707, Stand `fd59a61`.
+Verweis auf Punkte 675 und 706.
+
+**Beobachtet:** USB-Stick abgezogen, nachgestellt durch Löschen des
+Projektordners, danach Doppelklick auf einen Knopf im Designer:
+„„u_main.py“ lässt sich nicht lesen: [Errno 2] No such file or
+directory: 'C:\\…\\p\\u_main.py' Die Methode lässt sich deshalb nicht
+anlegen.“ Punkt 706 hat die Meldungen beim Schreiben derselben Unit
+eingedeutscht („Den Ordner … gibt es nicht mehr. Vermutlich ist der
+USB-Stick abgezogen …“); beim Lesen, das dem Schreiben vorausgeht,
+kommt weiter der englische Rohtext mit Fehlernummer. Schreibschutz und
+Umbenennen melden dagegen deutsch.
+
+**Ursache:** nachgewiesen. `_unit_lesen_oder_melden`
+(`ide/designer/canvas.py:3044`, Meldung Zeile 3066) setzt den Fehler
+unverändert ein. Nachweis:
+`build\auswertung\gegenpruefung_fd59a61\g8_designer_meldungen_706.py`,
+`test_b_lesen_stick_weg`.
+
+**Zu tun:** Für einen fehlenden Ordner denselben deutschen Satz wie
+beim Schreiben einsetzen, sonst den Text des Systems ohne
+Fehlernummer und Pfad in Python-Schreibweise. Erledigt, wenn der
+Nachweis weder „Errno“ noch „No such file“ findet.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. `_unit_lesen_oder_melden` (`ide/designer/canvas.py`) setzt den Grund jetzt wie beim Schreiben über `_schreibfehler_text` ein; fehlt nur die Datei und der Ordner ist noch da, heißt es „Die Datei gibt es nicht mehr.“ Test: `test_designer_meldet_eine_unlesbare_unit_deutsch` in `tests/test_oeffnen_und_speichern.py` (Unit fehlt, dann der ganze Ordner; weder „Errno“ noch „No such file“). Gegenprobe: mit dem alten Stand von `ide/` steht „[Errno 2] No such file or directory“ samt Pfad in der Meldung, der Test scheitert.
+
+
+---
+
+## 711. Prüfungsmodus: eine geänderte Datei einer Klausur aus einem Beispiel einzeln geöffnet, die Sperre nennt den falschen Grund (gering) ~~(erledigt)~~
+
+**Gemeldet:** 29. November 2026, Gegenprüfung 702-707, Stand `fd59a61`.
+Verweis auf Punkte 668 und 702.
+
+**Beobachtet:** Klausur aus `06_Kontoverwaltung`, nur `u_main.py`
+geändert. Im Prüfungsmodus nennt die Sperre beim Öffnen des Projekts
+richtig alle vier übernommenen Dateien. Wird dagegen `u_main.py` über
+„Datei → Öffnen …“ einzeln geöffnet, heißt es „„Klausur“ ist ein
+mitgeliefertes Beispielprojekt oder eine Kopie davon.“ Das stimmt
+nicht: die Klausur ist ein eigenes Projekt, gesperrt wird sie wegen
+`u_konto.py` und der drei Diagramme. Wer vor der Klasse steht, erfährt
+so nicht, welche Dateien zu ändern wären. Für `u_konto.py` einzeln
+kommt der richtige Text.
+
+**Ursache:** nachgewiesen. `_beispiel_gesperrt`
+(`ide/shell/hauptfenster.py:4252`) sperrt über
+`_beispiel_projektordner` nach dem Inhalt des ganzen Projektordners,
+sucht die Treffer für den Text aber mit `_beispiel_nur_nach_inhalt`,
+das bei einer einzelnen Datei nur diese vergleicht (Zeile 664). Ohne
+Treffer kommt der Text für echte Beispiele (Zeile 4270). Nachweis:
+`build\auswertung\gegenpruefung_fd59a61\g1_beispielhinweis_702_703.py`,
+`test_c_sperre_im_modus`.
+
+**Zu tun:** Gilt der Ordner nur wegen übernommener Dateien als
+Beispiel, auch bei einer einzeln geöffneten Datei diese Dateien
+nennen. Erledigt, wenn der Nachweis für `u_main.py` eine Meldung mit
+„enthält „u_konto.py““ findet.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. `_beispiel_gesperrt` (`ide/shell/hauptfenster.py`) sucht die Dateien für den Text im selben Ordner, nach dem es sperrt (`_beispiel_projektordner`), statt nur in der einzeln geöffneten Datei. Die geänderte `u_main.py` der Klausur nennt damit „u_konto.py“ und die drei Diagramme. Test: Ergänzung in `test_klausur_aus_einem_beispiel_nennt_die_ausloesende_datei` (`tests/test_pruefungsmodus_ablauf.py`). Gegenprobe: mit dem alten Stand von `ide/` heißt es „ein mitgeliefertes Beispielprojekt oder eine Kopie davon“, der Test scheitert.
+
+
+---
+
+## 712. „Umbenennen …“ einer Unit mit ungespeicherten Änderungen: der Reiter verliert die Marke ● (gering) ~~(erledigt)~~
+
+**Gemeldet:** 29. November 2026, Gegenprüfung 702-707, Stand `fd59a61`.
+Nebenbefund zu Punkt 705.
+
+**Beobachtet:** `u_rechnen.py` im Editor geändert, nicht gespeichert,
+Reiter „u_rechnen.py ●“. Im Projekt-Explorer „Umbenennen …“ nach
+`u_rechner.py`: der Reiter heißt danach „u_rechner.py“ ohne Marke,
+obwohl das Dokument weiter geändert ist und auf der Platte der alte
+Stand steht. Wer sich auf die Marke verlässt, hält die Änderung für
+gespeichert; startet das Programm, läuft es ohne sie.
+
+**Ursache:** nachgewiesen. `_offenen_tab_pfad_aktualisieren`
+(`ide/shell/hauptfenster.py:3999`) setzt den Reiternamen auf
+`neu.name`, ohne Änderungsmarke und ohne `_reiter_titel`. Punkt 705
+hat dafür `_reiter_titel_auffrischen` eingeführt, das hier nicht
+benutzt wird. Nachweis:
+`build\auswertung\gegenpruefung_fd59a61\g4_umbenennen_marke.py`.
+
+**Zu tun:** Den Namen nach dem Umbenennen wie in
+`_aenderung_markieren` setzen. Erledigt, wenn der Nachweis nach dem
+Umbenennen „u_rechner.py ●“ findet.
+
+**Behoben (29. November 2026, nach 0.4.4).** Ursache bestätigt. `_offenen_tab_pfad_aktualisieren` (`ide/shell/hauptfenster.py`) setzt den Namen nach dem Umbenennen über `_reiter_titel_auffrischen`, also mit Ordner und Marke ●. Test: `test_umbenennen_behaelt_die_marke_ungespeicherter_aenderungen` in `tests/test_hauptfenster_projekt.py`. Gegenprobe: mit dem alten Stand von `ide/` heißt der Reiter „u_rechner.py“ ohne Marke, der Test scheitert.
+

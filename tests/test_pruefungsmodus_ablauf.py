@@ -458,6 +458,11 @@ def test_klausur_aus_einem_beispiel_nennt_die_ausloesende_datei(
     assert fenster.projekt_oeffnen_gemeldet(projektdatei) is None
     assert all(f"„{name}“" in meldungen[-1] for name in uebernommen)
     assert GESPERRT_HINWEIS in meldungen[-1]
+    # Punkt 711: die geänderte `u_main.py` einzeln geöffnet nennt
+    # dieselben Dateien, nicht „ein mitgeliefertes Beispielprojekt“.
+    assert fenster.datei_oeffnen(klausur / "u_main.py") is None
+    assert all(f"„{name}“" in meldungen[-1] for name in uebernommen)
+    assert "mitgeliefertes Beispielprojekt" not in meldungen[-1]
 
 
 def test_hinweis_kommt_wieder_solange_eine_datei_uebrig_ist(

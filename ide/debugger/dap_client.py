@@ -291,8 +291,9 @@ def debugpy_aufruf(
     if konsole_titel is None:
         # Die Ausgabe kommt über ein Rohr wie bei Strg+F5. Über debugpy
         # (`redirectOutput`) fehlte bei vielen Zeilen von `print()` der
-        # Rest, sobald das Programm endete (Punkt 707). Ungepuffert,
-        # damit sie auch an einem Haltepunkt schon dasteht. Die englische
+        # Rest, sobald das Programm endete (Punkt 707). Ungepuffert
+        # (`umgebung_mit_utf8`), damit sie auch an einem Haltepunkt schon
+        # dasteht. Die englische
         # Warnung von debugpy zu „frozen modules“ stünde sonst im Panel.
         return (
             [*kopf, "-c", _DEBUG_HUELLE, str(skriptpfad)],
@@ -306,7 +307,6 @@ def debugpy_aufruf(
                 bufsize=1,
                 env={
                     **umgebung_mit_utf8(),
-                    "PYTHONUNBUFFERED": "1",
                     "PYDEVD_DISABLE_FILE_VALIDATION": "1",
                 },
             ),

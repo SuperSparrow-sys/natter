@@ -3062,9 +3062,13 @@ class DesignerCanvas(QObject):
                 "„Speichern unter“ mit der Codierung „UTF-8“ neu speichern."
             )
         except OSError as fehler:
+            # Deutsch wie beim Schreiben, ohne Fehlernummer (Punkt 710).
+            if isinstance(fehler, FileNotFoundError) and self.unit_pfad.parent.is_dir():
+                grund = "Die Datei gibt es nicht mehr."
+            else:
+                grund = _schreibfehler_text(fehler, self.unit_pfad)
             self._meldung_zeigen(
-                f"„{self.unit_pfad.name}“ lässt sich nicht lesen:\n"
-                f"{fehler}\n\n{folge}"
+                f"„{self.unit_pfad.name}“ lässt sich nicht lesen: {grund}\n\n{folge}"
             )
         return None
 

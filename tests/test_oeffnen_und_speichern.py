@@ -578,3 +578,31 @@ def test_uebergrosse_dateien_melden_sich_als_beschaedigt(
     fenster.oeffnen(tief)
     assert "beschädigt" in fenster.statusBar().currentMessage()
     assert fenster.editor_tabs.count() == 0
+
+
+def test_designer_meldet_eine_unlesbare_unit_deutsch(
+    fenster: HauptFenster, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Punkt 710: konnte der Designer die Unit vor dem Anlegen einer
+    Methode nicht lesen, stand „[Errno 2] No such file or directory“
+    samt Pfad in Python-Schreibweise in der Meldung."""
+    import shutil
+
+    from ide.designer.canvas import DesignerCanvas
+
+    meldungen: list[str] = []
+    monkeypatch.setattr(
+        DesignerCanvas, "_meldung_zeigen", lambda self, text: meldungen.append(text)
+    )
+    formular = fenster.designer_oeffnen(_formular_anlegen(tmp_path / "f"))
+    canvas = fenster._widget_zu_canvas[formular._qwidget]
+
+    canvas.unit_pfad.unlink(missing_ok=True)
+    assert canvas._unit_lesen_oder_melden("Die Methode fehlt.") is None
+    shutil.rmtree(canvas.unit_pfad.parent)
+    assert canvas._unit_lesen_oder_melden("Die Methode fehlt.") is None
+
+    assert "Die Datei gibt es nicht mehr." in meldungen[0]
+    assert "USB-Stick" in meldungen[1]
+    for text in meldungen:
+        assert "Errno" not in text and "No such file" not in text

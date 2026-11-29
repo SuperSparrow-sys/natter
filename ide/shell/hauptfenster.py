@@ -1297,6 +1297,10 @@ class HauptFenster(QMainWindow):
         self._laufzeit_uhr.setInterval(_LAUFZEIT_TAKT_MS)
         self._laufzeit_uhr.timeout.connect(self._programmende_pruefen)
         self._start_zeitpunkt: float | None = None
+        #: Rückgabewert eines Laufs mit F5, dessen Endzeile noch fehlt,
+        #: und wie oft schon auf den Leser gewartet wurde (Punkt 709).
+        self._debug_ende: int | None = None
+        self._debug_ende_versuche = 0
         #: Die Ladeanzeige zwischen Start und erstem Fenster
         #: (Punkt 271). Entsteht beim ersten Start.
         self._lade_anzeige: QWidget | None = None
@@ -4004,7 +4008,8 @@ class HauptFenster(QMainWindow):
                 and editor.property(_PFAD_EIGENSCHAFT) == str(alt)
             ):
                 editor.setProperty(_PFAD_EIGENSCHAFT, str(neu))
-                self.editor_tabs.setTabText(index, neu.name)
+                # Mit Ordner und Marke ● wie sonst auch (Punkt 712).
+                self._reiter_titel_auffrischen()
                 break
 
     def _datenbank_nach_vorn(self) -> None:
@@ -4264,7 +4269,10 @@ class HauptFenster(QMainWindow):
         ordner = _beispiel_projektordner(Path(pfad))
         if ordner is None:
             return False
-        treffer = _beispiel_nur_nach_inhalt(Path(pfad))
+        # Im ganzen Ordner gesucht, wie die Sperre selbst: bei einer
+        # einzeln geöffneten, geänderten Unit fehlten sonst die Dateien,
+        # die wirklich sperren (Punkt 711).
+        treffer = _beispiel_nur_nach_inhalt(ordner)
         if not treffer:
             text = (
                 f"„{ordner.name}“ ist ein mitgeliefertes Beispielprojekt "
@@ -9245,6 +9253,8 @@ class HauptFenster(QMainWindow):
         if self._vorstart_pruefung_blockiert():
             return
 
+        # Eine noch offene Endzeile von F5 gehört nicht in diesen Lauf.
+        self._debug_ende = None
         self._ausgabe_leser_beenden()
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
@@ -9330,6 +9340,8 @@ class HauptFenster(QMainWindow):
                 "main": datei.name,
             },
         )
+        # Eine noch offene Endzeile von F5 gehört nicht in diesen Lauf.
+        self._debug_ende = None
         self._ausgabe_leser_beenden()
         if self.ausgabe_vor_start_leeren():
             self.ausgabe_liste.clear()
@@ -9932,7 +9944,7 @@ class HauptFenster(QMainWindow):
         auftrag.beenden()
         return lief
 
-    def programmende_melden(self, code: int) -> None:
+    def programmende_melden(self, code: int, *, wo_nennen: bool = True) -> None:
         """Exitcode und Laufzeit ins Panel „Ausgabe“ (Abschnitt 7.8).
 
         Ein Exitcode ungleich 0 heißt, dass das Programm mit einem
@@ -9942,7 +9954,10 @@ class HauptFenster(QMainWindow):
         Fenster dafür offen, ein Programm mit Fenster hat sie in einem
         Meldungsfenster gezeigt, das beim Erscheinen dieser Zeile
         schon geschlossen ist. Bis 0.3.4 hieß es in beiden Fällen, das
-        Fenster bleibe offen."""
+        Fenster bleibe offen.
+
+        Ohne `wo_nennen` (F5) bleibt der Satz zum Ort der Fehlermeldung
+        weg: der Debugger hat sie selbst gezeigt (Punkt 709)."""
         self._ladeanzeige_beenden()
         dauer = ""
         if self._start_zeitpunkt is not None:
@@ -9951,6 +9966,12 @@ class HauptFenster(QMainWindow):
         self._start_zeitpunkt = None
         if code == 0:
             self.ausgabe_zeile(f"Programm beendet (Code 0){dauer}")
+            return
+        if not wo_nennen:
+            self.ausgabe_zeile(
+                f"Programm beendet (Code {code}){dauer} – Code {code} heißt: mit "
+                "einem Fehler geendet."
+            )
             return
         # Ohne Projekt lief eine einzelne Datei, und die immer als
         # Konsolenprogramm (Punkt 454).
@@ -10245,6 +10266,16 @@ class HauptFenster(QMainWindow):
         self.aufrufstapel_liste.clear()
         self._aktueller_thread_id = None
         self._faden_id = None
+        # Das Panel „Ausgabe“ wie bei Strg+F5 (Punkt 709).
+        # Eine noch offene Endzeile von F5 gehört nicht in diesen Lauf.
+        self._debug_ende = None
+        self._ausgabe_leser_beenden()
+        if self.ausgabe_vor_start_leeren():
+            self.ausgabe_liste.clear()
+        self.ausgabe_zeile(
+            f"{self.projekt.name} mit Debugger gestartet ({self.projekt.haupt_datei.name})"
+        )
+        self._start_zeitpunkt = time.monotonic()
 
         # Der Stand, den das Programm gleich lädt (Punkt 645).
         self._geladene_texte = _python_texte(self.projekt.alle_python_dateien())
@@ -10402,7 +10433,10 @@ class HauptFenster(QMainWindow):
 
     def _debugger_beendet(self, exitcode: int) -> None:
         # Den Rest der Ausgabe holt die Uhr des Lesers ab, ohne dass die
-        # Oberfläche auf das Ende des Rohrs wartet (Punkt 707).
+        # Oberfläche auf das Ende des Rohrs wartet (Punkt 707); die
+        # Endzeile kommt danach, sobald der Leser fertig ist (Punkt 709).
+        self._debug_ende = exitcode
+        self._debug_ende_versuche = 0
         self.statusBar().showMessage(
             f"Debugger beendet, das Programm endete mit Rückgabewert {exitcode}. 0 heißt: ohne "
             f"Fehler."
@@ -10416,6 +10450,24 @@ class HauptFenster(QMainWindow):
         self._gewaehlter_rahmen = 0
         self.variablen_baum.clear()
         self.aufrufstapel_liste.clear()
+        self._debug_ende_melden()
+
+    def _debug_ende_melden(self) -> None:
+        """Schreibt „Programm beendet“ nach einem Lauf mit F5, wenn der
+        Leser die Ausgabe zu Ende gelesen hat; sonst noch einmal kurz
+        danach. Ein Prozess, der das Rohr geerbt hat und weiterläuft,
+        hält die Zeile höchstens zwei Sekunden auf."""
+        code = self._debug_ende
+        if code is None or self.debug_sitzung is not None:
+            return
+        leser = self._ausgabe_leser
+        if leser is not None and not leser.ist_fertig() and self._debug_ende_versuche < 20:
+            self._debug_ende_versuche += 1
+            QTimer.singleShot(100, self._debug_ende_melden)
+            return
+        self._debug_ende = None
+        self._ausgabe_abholen()
+        self.programmende_melden(code, wo_nennen=False)
 
     def _debugger_fehler(self, meldung: str) -> None:
         self._ladeanzeige_beenden()

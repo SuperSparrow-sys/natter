@@ -319,3 +319,29 @@ def test_vorher_geoeffnete_fremde_datei_bekommt_den_ordner_dazu(
         hauptfenster.editor_tabs.tabText(i) for i in range(hauptfenster.editor_tabs.count())
     ]
     assert titel == ["u_main.py"]
+
+
+def test_umbenennen_behaelt_die_marke_ungespeicherter_aenderungen(
+    hauptfenster, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Punkt 712: nach „Umbenennen …“ hieß der Reiter „u_rechner.py“
+    ohne ●, obwohl die Änderung noch nicht gespeichert war."""
+    from PySide6.QtWidgets import QInputDialog
+
+    from ide.project.neu import projekt_erzeugen
+
+    projekt = projekt_erzeugen("console", tmp_path / "Projekt", "Projekt")
+    hauptfenster.projekt_oeffnen(next(projekt.ordner.glob("*.natter")))
+    unit = projekt.ordner / "u_rechnen.py"
+    unit.write_text("x = 1\n", encoding="utf-8")
+    editor = hauptfenster.datei_oeffnen(unit)
+    editor.textCursor().insertText("# ungespeichert\n")
+    monkeypatch.setattr(
+        QInputDialog, "getText", staticmethod(lambda *a, **k: ("u_rechner.py", True))
+    )
+
+    hauptfenster._unit_umbenennen(unit)
+
+    assert hauptfenster.editor_tabs.tabText(
+        hauptfenster.editor_tabs.indexOf(editor)
+    ) == "u_rechner.py ●"

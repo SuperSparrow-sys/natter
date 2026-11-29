@@ -312,3 +312,81 @@ def test_f5_bringt_auch_viele_zeilen_von_print_vollstaendig(
         if fenster.debug_sitzung is not None:
             fenster._debugger_stoppen_aktion()
     assert not any("Debugger warning" in z or "frozen" in z for z in ausgabe())
+
+
+def _fenster_projekt(ordner: Path, unit: str) -> Path:
+    from ide.codegen.design import design_datei_erzeugen
+    from ide.project.neu import projekt_erzeugen
+
+    projekt_erzeugen("gui", ordner, ordner.name)
+    pfm = json.loads((ordner / "u_main.pfm").read_text(encoding="utf-8"))
+    pfm["events"] = {"on_create": "form_create"}
+    (ordner / "u_main.pfm").write_text(json.dumps(pfm), encoding="utf-8")
+    design_datei_erzeugen(ordner / "u_main.pfm", ordner / "u_main_design.py")
+    (ordner / "u_main.py").write_text(unit, encoding="utf-8")
+    return ordner / f"{ordner.name}.natter"
+
+
+def _ausgabe_ohne_zeit(fenster) -> list[str]:  # noqa: ANN001
+    return [
+        fenster.ausgabe_liste.item(i).text().split("  ", 1)[-1]
+        for i in range(fenster.ausgabe_liste.count())
+    ]
+
+
+def test_strg_f5_zeigt_print_schon_waehrend_des_laufs(
+    qtbot, tmp_path: Path, hauptfenster  # noqa: ANN001
+) -> None:
+    """Punkt 708: unter Strg+F5 puffert Python `stdout` blockweise ins
+    Rohr; „Start“ stand erst am Programmende im Panel."""
+    fenster = hauptfenster
+    fenster.projekt_oeffnen(_fenster_projekt(
+        tmp_path / "Lang",
+        "from PySide6.QtCore import QTimer\n"
+        "from u_main_design import Form1Design\n\n\n"
+        "class Form1(Form1Design):\n"
+        "    def form_create(self, sender):\n"
+        "        print('Start')\n"
+        "        QTimer.singleShot(6000, self.close)\n",
+    ))
+    try:
+        fenster._projekt_starten_aktion()
+        qtbot.waitUntil(lambda: "Start" in _ausgabe_ohne_zeit(fenster), timeout=4_000)
+        assert fenster.laufender_prozess is not None
+        assert fenster.laufender_prozess.poll() is None
+    finally:
+        fenster.kindprozesse_beenden()
+
+
+def test_f5_leert_das_panel_und_nennt_start_und_ende(
+    qtbot, tmp_path: Path, hauptfenster  # noqa: ANN001
+) -> None:
+    """Punkt 709: F5 ließ die Ausgabe des vorigen Laufs stehen und
+    schrieb weder Start- noch Endzeile."""
+    fenster = hauptfenster
+    assert fenster.ausgabe_vor_start_leeren()
+    fenster.projekt_oeffnen(_fenster_projekt(
+        tmp_path / "Kurz",
+        "from PySide6.QtCore import QTimer\n"
+        "from u_main_design import Form1Design\n\n\n"
+        "class Form1(Form1Design):\n"
+        "    def form_create(self, sender):\n"
+        "        print('Lauf')\n"
+        "        QTimer.singleShot(100, self.close)\n",
+    ))
+    fenster._projekt_starten_aktion()
+    qtbot.waitUntil(lambda: fenster.laufender_prozess is None, timeout=30_000)
+    try:
+        fenster._projekt_mit_debugger_starten_aktion()
+        qtbot.waitUntil(lambda: fenster.debug_sitzung is None, timeout=DEBUG_ZEITGRENZE)
+        qtbot.waitUntil(
+            lambda: any(z.startswith("Programm beendet") for z in _ausgabe_ohne_zeit(fenster)),
+            timeout=5_000,
+        )
+    finally:
+        if fenster.debug_sitzung is not None:
+            fenster._debugger_stoppen_aktion()
+    zeilen = _ausgabe_ohne_zeit(fenster)
+    assert zeilen[0] == "Kurz mit Debugger gestartet (main.py)"
+    assert zeilen[1:-1] == ["Lauf"]
+    assert zeilen[-1].startswith("Programm beendet (Code 0) nach ")

@@ -52,8 +52,13 @@ def umgebung_mit_utf8() -> dict[str, str]:
     (Punkt 186). `PYTHONIOENCODING` legt nur die Kodierung der drei
     Standardströme fest; wie das Programm selbst Dateien öffnet, bleibt
     unverändert.
+
+    `PYTHONUNBUFFERED`: in ein Rohr puffert Python `stdout` blockweise,
+    `stderr` nicht. `print()` kam so erst am Programmende oder nach
+    rund 800 Zeilen an, und eine Fehlermeldung stand vor früheren
+    Zeilen (Punkt 708).
     """
-    return {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    return {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
 
 
 def ruff_befehl() -> list[str]:
